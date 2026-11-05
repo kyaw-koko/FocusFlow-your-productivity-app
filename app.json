@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "FocusFlow",
+    "slug": "focusflow",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
+    "splash": { "image": "./assets/splash.png", "resizeMode": "contain", "backgroundColor": "#f8fafc" },
+    "plugins": [["expo-image-picker", { "photosPermission": "Allow FocusFlow to use a photo for your profile avatar.", "cameraPermission": false, "microphonePermission": false }]],
+    "android": { "package": "com.focusflow.offline", "versionCode": 1, "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#4f46e5" }, "permissions": ["READ_MEDIA_IMAGES"] },
+    "ios": { "bundleIdentifier": "com.focusflow.offline" }
+  }
+}
