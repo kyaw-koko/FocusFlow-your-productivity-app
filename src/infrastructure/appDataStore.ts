@@ -40,6 +40,8 @@ function normalize(value:unknown):AppData {
   return result;
 }
 
+export const normalizeAppData=normalize;
+
 export const exportAppData=(data:AppData,avatarDataUri:string|null=null):string=>{
   const validated=normalize(data);
   return JSON.stringify({...validated,profile:{...validated.profile,avatar:avatarDataUri}},null,2);

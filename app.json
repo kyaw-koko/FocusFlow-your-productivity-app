@@ -6,9 +6,39 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
-    "splash": { "image": "./assets/splash.png", "resizeMode": "contain", "backgroundColor": "#f8fafc" },
-    "plugins": [["expo-image-picker", { "photosPermission": "Allow FocusFlow to use a photo for your profile avatar.", "cameraPermission": false, "microphonePermission": false }]],
-    "android": { "package": "com.focusflow.offline", "versionCode": 1, "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#4f46e5" }, "permissions": ["READ_MEDIA_IMAGES"] },
-    "ios": { "bundleIdentifier": "com.focusflow.offline" }
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#f8fafc"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow FocusFlow to use a photo for your profile avatar.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.focusflow.offline",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#4f46e5"
+      },
+      "permissions": [
+        "android.permission.READ_MEDIA_IMAGES"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.focusflow.offline"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "cb96636f-4d69-463c-a613-6a094c869a04"
+      }
+    }
   }
 }
