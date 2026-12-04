@@ -1,7 +1,10 @@
-﻿{
+﻿@'
+{
+  "installCommand": "npm install --legacy-peer-deps",
   "buildCommand": "npx expo export --platform web",
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
+'@ | Set-Content -Encoding UTF8 vercel.json
