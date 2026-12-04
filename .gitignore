@@ -1,1 +1,27 @@
-node_modules
+# Dependencies
+node_modules/
+
+# Expo & build artifacts
+.expo/
+.expo-export/
+.expo-export*/
+dist/
+web-build/
+android/
+ios/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Logs & OS artifacts
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log
+.DS_Store
+Thumbs.db
+
+# Environment & local secrets
+.env
+.env*.local

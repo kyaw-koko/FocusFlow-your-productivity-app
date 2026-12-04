@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {createAppDataStore,exportAppData} from '../src/infrastructure/appDataStore.ts';
+import {
+  MAX_BACKUP_BYTES,
+  createAppDataStore,
+  exportAppData,
+  hasScheduleOverlap,
+  normalizeAppData,
+  sanitizeAvatarUri,
+} from '../src/infrastructure/appDataStore.ts';
 import {initialData} from '../src/domain/types.ts';
 
 function createHarness(){
@@ -92,4 +99,62 @@ test('invalid saved JSON remains untouched and is surfaced for recovery',async()
   const payload='not-json';sqlite.prepare('UPDATE app_state SET payload=? WHERE id=1').run(payload);
   await assert.rejects(store.load(),/remains preserved/);
   assert.equal(sqlite.prepare('SELECT payload FROM app_state WHERE id=1').get().payload,payload);
+});
+
+test('oversized backup payloads are rejected without overwriting SQLite state',async()=>{
+  const {store,sqlite}=createHarness();
+  await store.load();
+  const before=sqlite.prepare('SELECT payload FROM app_state WHERE id=1').get().payload;
+  const oversized='x'.repeat(MAX_BACKUP_BYTES+1);
+  await assert.rejects(store.import(oversized),/5 MB/);
+  assert.equal(sqlite.prepare('SELECT payload FROM app_state WHERE id=1').get().payload,before);
+});
+
+test('sanitizeAvatarUri and normalizeAppData strip unsafe URIs, extra keys, and duplicate linked IDs',async()=>{
+  assert.equal(sanitizeAvatarUri('javascript:alert(1)'),null);
+  assert.equal(sanitizeAvatarUri('https://example.com/avatar.png'),null);
+  assert.equal(sanitizeAvatarUri('data:image/svg+xml;base64,PHN2Zz4='),null);
+  assert.equal(sanitizeAvatarUri('data:image/png;base64,AAECAw=='),'data:image/png;base64,AAECAw==');
+  assert.equal(sanitizeAvatarUri('file:///data/user/0/avatar.jpg'),'file:///data/user/0/avatar.jpg');
+
+  const raw={
+    ...JSON.parse(JSON.stringify(initialData)),
+    extraTopLevelField:'should-be-stripped',
+    profile:{name:'Tester',bio:'Bio',avatarUri:'javascript:alert(1)'},
+    bigGoal:{...initialData.bigGoal,linkedGoalIds:['sg1','sg1','sg2']},
+  };
+  const normalized=normalizeAppData(raw);
+  assert.equal('extraTopLevelField' in normalized,false);
+  assert.equal(normalized.profile.avatarUri,null);
+  assert.deepEqual(normalized.bigGoal.linkedGoalIds,['sg1','sg2']);
+});
+
+test('normalizeAppData rejects impossible dates, invalid priorities, and duplicate IDs',async()=>{
+  const badDate=JSON.parse(JSON.stringify(initialData));
+  badDate.longTermEvents[0].date='2026-02-30';
+  assert.throws(()=>normalizeAppData(badDate),/invalid calendar events/);
+
+  const badPriority=JSON.parse(JSON.stringify(initialData));
+  badPriority.temporary[0].priority='critical';
+  assert.throws(()=>normalizeAppData(badPriority),/invalid tasks/);
+
+  const dupIds=JSON.parse(JSON.stringify(initialData));
+  dupIds.temporary[1].id=dupIds.temporary[0].id;
+  assert.throws(()=>normalizeAppData(dupIds),/duplicate IDs/);
+
+  const dupSubtaskIds=JSON.parse(JSON.stringify(initialData));
+  dupSubtaskIds.smallGoals[0].subtasks[1].id=dupSubtaskIds.smallGoals[0].subtasks[0].id;
+  assert.throws(()=>normalizeAppData(dupSubtaskIds),/invalid subtasks/);
+});
+
+test('hasScheduleOverlap allows adjacent slots and self-edits while blocking overlapping intervals',()=>{
+  const events=[
+    {id:'e1',start:'09:00',end:'10:00'},
+    {id:'e2',start:'13:00',end:'15:00'},
+  ];
+  assert.equal(hasScheduleOverlap(events,'10:00','11:00'),false);
+  assert.equal(hasScheduleOverlap(events,'08:00','09:00'),false);
+  assert.equal(hasScheduleOverlap(events,'09:30','10:30'),true);
+  assert.equal(hasScheduleOverlap(events,'12:30','13:30'),true);
+  assert.equal(hasScheduleOverlap(events,'09:00','10:00','e1'),false);
 });

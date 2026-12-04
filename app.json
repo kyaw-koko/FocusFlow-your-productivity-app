@@ -1,6 +1,7 @@
 {
   "expo": {
     "name": "FocusFlow",
+    "web": { "bundler": "metro" },
     "slug": "focusflow",
     "version": "1.0.0",
     "orientation": "portrait",

@@ -1,12 +1,26 @@
 # FocusFlow implementation status
 
-Updated: 2026-11-05
+Updated: 2026-12-04
 
-## Status: PARTIAL — EAS authentication blocks APK build
+## Status: PARTIAL — HTML parity UI/features completed; EAS auth & Android device verification pending
 
 ## Completed
 
-- Recovered and inspected `focusflow_offline_productivity_app (2).html`; the duplicate at `D:\focus_flow` is the same file. Both supplied ZIPs contain architecture notes only.
+- Updated `Header.tsx` with the `FocusFlowLogo` bullseye-with-arrow SVG, `Your Productivity App` subtitle, and responsive avatar trigger (avatar-only on mobile `< 640px`, avatar + name/bio chip on `>= 640px`).
+  - Updated `BottomNav.tsx` with `Temporary`, `Today`, `Schedule`, `Goal`, and `Profile` labels, Lucide vector icons, live pending task/schedule count badges, and active-goal indicator dot.
+  - Added quick task creation bar (priority `low` / `normal` / `urgent`, defaulting `normal`), live-count filter pills (`All`, `Active`, `Completed`), search, and `Clear completed` in `TaskScreen.tsx`.
+  - Added 3 KPI summary cards (Total, Completed, Local Time), category color coding (`work`, `study`, `personal`, `health`), and `Add at {hour}` quick-add per hourly slot (`06:00`–`23:00`) in `TodayScreen.tsx`.
+  - Added `Today` jump button, colored event dots in the monthly grid, and distinct `indigo` / `emerald` / `amber` / `rose` tag badges in `CalendarScreen.tsx`.
+  - Upgraded `GoalsScreen.tsx` and `App.tsx` with a dark charcoal Big Goal hero card, interactive Journey Roadmap step nodes that scroll/highlight the linked Small Goal card, visible `Add Small Goal` button, distinct `Box` (interactive subtask checklist) vs `Bar` (compact `Subtasks: X/Y` bar) views, up/down Small Goal reordering, cascading `bigGoal.linkedGoalIds` cleanup on delete, and wrapped all button text properly in `<Text>`.
+  - Centered `ItemModal.tsx` vertically and horizontally (`items-center justify-center p-4`, `maxHeight: '85%'`) and restricted `STATUS` options strictly to `goal` (not `biggoal`).
+  - Added cross-platform `notify` / `confirmAction` helpers (`utils.ts`) and Web-safe JSON export/import/avatar picker flows in `App.tsx` and `ProfileScreen.tsx`.
+  - Hardened backup/storage security in `appDataStore.ts`, `database.web.ts`, and `App.tsx`: added 5 MB `MAX_BACKUP_BYTES` guard, `sanitizeAvatarUri` scheme validation, strict `normalizeAppData` key construction (no raw spread of untrusted top-level keys), and reusable `hasScheduleOverlap`.
+  - Applied warm stone & charcoal/sage palette, bundled `Plus Jakarta Sans` + Myanmar font stacks, and `lucide-react-native` + `react-native-svg` vector icons.
+
+- Completed the NativeWind v4 setup: replaced `StyleSheet.create` presentation styles with Tailwind utilities and installed SDK 54-compatible dependencies/configuration. Preserved Android safe-area and dynamic bottom-tab inset handling.
+- Redesigned the Tasks view to follow the web dashboard hierarchy: search, filter pills, clear-completed action, indigo add button, white task cards, completion checkbox, priority/date metadata, and delete action. Added safe-area-aware bottom scroll padding and an inset-adjusted custom tab bar.
+
+- Recovered and inspected `focusflow_offline_productivity_app (2).html` as the original single-file HTML reference.
 - Extracted the original embedded profile avatar and restored it as the default native profile image.
 - Aligned first-run/reset seed data, Burmese big/small goals, linked-goal IDs, schedule notes, calendar entries, and UI preferences with the HTML defaults. Existing saved SQLite rows remain preserved.
 - Restored original linked milestone progress, link selection, Box/Bar preference, small-goal status editing, colored calendar tags, task bulk clear, and 06:00–23:00 hourly schedule timeline/live clock.
@@ -14,6 +28,7 @@ Updated: 2026-11-05
 - Added an injectable SQLite state store and five Node SQLite integration tests covering initialization, CRUD/persistence, backup round trip/validation, reset, and preservation of malformed saved data.
 - Checked the installed Expo SDK 54 dependency versions against Expo's local `bundledNativeModules.json`; all six Expo modules match the SDK-compatible versions.
 - Added APK build profile and configured package ID, app icon, adaptive icon, splash, and image permission.
+- Removed tracked `.expo/` device state and `.expo-export/` generated bundles from Git's index while leaving both local directories intact; `.gitignore` now excludes both.
 
 ## Remaining
 
@@ -23,23 +38,21 @@ Updated: 2026-11-05
 
 ## Files changed
 
-- `App.tsx`, `src/domain/types.ts`, `src/infrastructure/database.ts`, `src/infrastructure/appDataStore.ts`
-- `tests/appDataStore.test.mjs`, `package.json`, `tsconfig.json`
-- `assets/original-profile-avatar.jpg`, `app.json`, `eas.json`
-- `README.md`, `TEST_REPORT.md`, `BUILD_INSTRUCTIONS.md`
-- `FocusFlow-source.zip` (source plus original HTML and supplied architecture ZIPs; excludes `node_modules`)
+- `App.tsx`, `src/components/Header.tsx`, `src/components/BottomNav.tsx`, `src/components/TaskScreen.tsx`, `src/components/TodayScreen.tsx`, `src/components/CalendarScreen.tsx`, `src/components/GoalsScreen.tsx`, `src/components/ItemModal.tsx`, `src/components/ProfileScreen.tsx`, `src/components/utils.ts`
+- `src/domain/types.ts`, `src/infrastructure/database.ts`, `src/infrastructure/database.web.ts`, `src/infrastructure/appDataStore.ts`
+- NativeWind v4.2.7 and Tailwind 3.4.19 configuration: `app.json`, `babel.config.js`, `metro.config.js`, `tailwind.config.js`, `global.css`, `nativewind-env.d.ts`, `package.json`, `package-lock.json`, `.npmrc`, `.gitignore`
+- `tests/appDataStore.test.mjs`, `tsconfig.json`
+- `assets/original-profile-avatar.jpg`, `eas.json`
+- `README.md`, `IMPLEMENTATION_STATUS.md`, `TEST_REPORT.md`, `BUILD_INSTRUCTIONS.md`
 
 ## Latest verification
 
-- `npx.cmd tsc --noEmit`: passed.
-- `npm.cmd test`: 5 passed, 0 failed.
-- `npx.cmd expo config --type public`: passed.
-- `npx.cmd expo export --platform android --output-dir .expo-export`: passed; Metro bundled 605 modules and included the original profile asset.
-- `npx.cmd --yes expo-doctor`: 18/18 checks passed; bundled native module lookup warning remains.
-- `npx.cmd expo install --check`: unable to fetch Expo compatibility metadata (`TypeError: fetch failed`); local bundled module map confirms declared versions match SDK 54.
-- EAS preview APK build: attempted and blocked before submission by missing EAS login. No APK artifact was produced.
-- Git diff/status is unavailable because this project directory has no `.git` metadata.
+- `npm.cmd run typecheck` (`tsc --noEmit`): passed (exit code 0).
+- `npm.cmd test`: 9 passed, 0 failed (`tests/appDataStore.test.mjs`).
+- `npx.cmd expo export --platform web`: passed; Metro bundled 2628 modules, 18.8 kB CSS, and 3.12 MB JS (temporary export folder removed).
+- `npx.cmd expo export --platform android`: passed; Metro bundled 3301 modules into a 6.13 MB Hermes Android bundle (temporary export folder removed).
+- GitHub cleanup: removed stray ZIP archives (`06780cea-...zip`, `7084a6c6-...zip`, `FocusFlow-source.zip`), removed `.expo/` and `.expo-export/` directories, expanded `.gitignore`, and untracked `node_modules/` from Git's index while keeping local `node_modules/` intact.
 
 ## Exact next action
 
-From the project terminal, run `npx eas-cli@27.4.1 login --device`, keep it open, and complete the one-time code flow in the browser. Verify with `npx eas-cli@27.4.1 whoami`, then run `npx eas-cli@27.4.1 build --platform android --profile preview`. The device login avoids the localhost callback. If the account is organization SSO, try `npx eas-cli@27.4.1 login --sso`.
+Complete EAS login from a terminal with working access to `https://api.expo.dev`, or use a session-only `EXPO_TOKEN` as documented in `BUILD_INSTRUCTIONS.md`. Verify with `eas whoami`, then run `eas build --platform android --profile preview`. Expo Doctor passes; Android device validation still needs a device.

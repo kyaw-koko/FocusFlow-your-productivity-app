@@ -1,9 +1,16 @@
+// Task priority levels: low, normal, urgent.
 export type Priority = 'low' | 'normal' | 'urgent';
+// A temporary task (to-do) with id, text, completion flag, priority, date, and optional category.
 export type Task = { id:string; text:string; completed:boolean; priority:Priority; date:string; category?:string };
+// A scheduled today event with title, start/end time, category, notes, and completion flag.
 export type TodayEvent = { id:string; title:string; start:string; end:string; category:string; notes:string; completed:boolean };
+// A calendar or long-term event with id, title, date, time, and color tag.
 export type LongEvent = { id:string; title:string; date:string; time:string; tag:string };
+// A subtask belonging to a small goal, with id, text, and done flag.
 export type Subtask = { id:string; text:string; done:boolean };
+// A small goal or milestone linked to the big goal, with status, target date, and subtasks.
 export type SmallGoal = { id:string; title:string; desc:string; status:'todo'|'in-progress'|'completed'; targetDate:string; subtasks:Subtask[] };
+// Top-level application state persisted offline (profile, tasks, schedules, events, goals, settings).
 export type AppData = {
   profile:{name:string;bio:string;avatarUri:string|null};
   temporary:Task[];
@@ -14,6 +21,7 @@ export type AppData = {
   settings:Record<string, unknown>;
 };
 
+// Original FocusFlow HTML default sample data used as the seed and reset state.
 // These are the original FocusFlow HTML defaults (avatar bundled separately).
 export const initialData:AppData = {
  profile:{name:'Kyaw Swar',bio:'Focus on growth & daily consistency 🚀',avatarUri:null},

@@ -1,97 +1,643 @@
-import React, {useEffect, useMemo, useState} from 'react';
-import {Alert, Image, KeyboardAvoidingView, Modal, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
-import {SafeAreaProvider, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
+// Import React hooks and core React Native UI components.
+import React, {useEffect, useRef, useState} from 'react';
+// Import global CSS styles (Nativewind / Tailwind).
+import './global.css';
+// Import UI primitives: Platform, ScrollView, StatusBar, Text, TouchableOpacity, View.
+import {Platform, ScrollView, StatusBar, Text, TouchableOpacity, View} from 'react-native';
+// Import safe-area handling for notches and system UI insets.
+import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
+// Import expo-file-system for reading/writing backup files and avatars.
 import * as FileSystem from 'expo-file-system/legacy';
+// Import expo-sharing for sharing the backup JSON file.
 import * as Sharing from 'expo-sharing';
+// Import expo-image-picker for choosing a profile photo.
 import * as ImagePicker from 'expo-image-picker';
+// Import expo-document-picker for selecting a backup JSON file to import.
 import * as DocumentPicker from 'expo-document-picker';
+// Import expo-status-bar for the Android status bar component.
 import {StatusBar as ExpoStatusBar} from 'expo-status-bar';
-import {AppData, LongEvent, SmallGoal, Task, TodayEvent, initialData} from './src/domain/types';
+// Import bundled Plus Jakarta Sans font weights for offline Web and Native typography.
+import {
+  useFonts,
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+} from '@expo-google-fonts/plus-jakarta-sans';
+// Import TypeScript types and the initial sample data.
+import {AppData, LongEvent, Priority, SmallGoal, Task, TodayEvent, initialData} from './src/domain/types';
+// Import SQLite-backed persistence functions (load, save, import, reset).
 import {loadAppData, saveAppData, resetAppData, importAppData} from './src/infrastructure/database';
-import {exportAppData} from './src/infrastructure/appDataStore';
+// Import the JSON export and validation helpers.
+import {MAX_BACKUP_BYTES, exportAppData, hasScheduleOverlap, parseBackupJson} from './src/infrastructure/appDataStore';
+// Import shared types (Tab, Kind, Draft) and helpers (dateToday, fresh, uid, validDate, notify, confirmAction).
+import type {Draft, Kind, Tab} from './src/components/types';
+import {confirmAction, dateToday, fresh, notify, uid, validDate} from './src/components/utils';
+// Import extracted single-responsibility screen and UI components.
+import {Header} from './src/components/Header';
+import {BottomNav} from './src/components/BottomNav';
+import {TaskScreen} from './src/components/TaskScreen';
+import {TodayScreen} from './src/components/TodayScreen';
+import {CalendarScreen} from './src/components/CalendarScreen';
+import {GoalsScreen} from './src/components/GoalsScreen';
+import {ProfileScreen} from './src/components/ProfileScreen';
+import {ItemModal} from './src/components/ItemModal';
 
-type Tab='tasks'|'today'|'calendar'|'goals'|'profile';
-type Kind='task'|'today'|'calendar'|'goal'|'biggoal'|'subtask'|'links';
-type Draft={title:string;detail:string;date:string;start:string;end:string;priority:string;category:string;tag:string;status:SmallGoal['status']};
-const dateToday=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
-const validDate=(v:string)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const [y,m,d]=v.split('-').map(Number);const date=new Date(y,m-1,d);return date.getFullYear()===y&&date.getMonth()===m-1&&date.getDate()===d;};
-const uid=()=>`${Date.now().toString(36)}${Math.random().toString(36).slice(2,7)}`;
-const fresh=():Draft=>({title:'',detail:'',date:dateToday(),start:'09:00',end:'10:00',priority:'normal',category:'work',tag:'indigo',status:'todo'});
-const C={ink:'#172033',muted:'#64748b',line:'#e2e8f0',brand:'#4f46e5',bg:'#f5f7fb',white:'#fff',green:'#059669',red:'#e11d48'};
+// Main application component managing all state, screens, and persistence.
+function FocusFlowApp() {
+  // Load bundled Plus Jakarta Sans weights offline (non-blocking).
+  useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
+  });
+  // Read safe-area insets (status bar, navigation bar) for layout padding.
+  const insets = useSafeAreaInsets();
+  // Declare component state: app data, ready/busy/load-error flags, active tab, filter, search, goal view, link selection, clock, modal, draft, edit id, sub-goal, month, selected date.
+  const [data, setData] = useState<AppData>(initialData);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('tasks');
+  const [filter, setFilter] = useState<'all' | 'pending' | 'completed'>('all');
+  const [search, setSearch] = useState('');
+  const [goalView, setGoalView] = useState<'box' | 'bar'>('box');
+  const [linkSelection, setLinkSelection] = useState<string[]>([]);
+  const [clock, setClock] = useState(() => new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'}));
+  const [modal, setModal] = useState<Kind | null>(null);
+  const [draft, setDraft] = useState<Draft>(fresh());
+  const [editId, setEditId] = useState<string | null>(null);
+  const [subGoal, setSubGoal] = useState<string | null>(null);
+  const [month, setMonth] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [selectedDate, setSelectedDate] = useState(dateToday());
+  const [highlightedGoalId, setHighlightedGoalId] = useState<string | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const goalsContainerY = useRef(0);
+  const goalCardY = useRef<Record<string, number>>({});
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-function FocusFlowApp(){
- const insets=useSafeAreaInsets();
- const [data,setData]=useState<AppData>(initialData),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[loadError,setLoadError]=useState<string|null>(null);
- const [tab,setTab]=useState<Tab>('tasks'),[filter,setFilter]=useState<'all'|'pending'|'completed'>('all'),[search,setSearch]=useState('');
- const [goalView,setGoalView]=useState<'box'|'bar'>('box'),[linkSelection,setLinkSelection]=useState<string[]>([]),[clock,setClock]=useState(()=>new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}));
- const [modal,setModal]=useState<Kind|null>(null),[draft,setDraft]=useState<Draft>(fresh),[editId,setEditId]=useState<string|null>(null),[subGoal,setSubGoal]=useState<string|null>(null);
- const [month,setMonth]=useState(new Date(new Date().getFullYear(),new Date().getMonth(),1)),[selectedDate,setSelectedDate]=useState(dateToday());
- useEffect(()=>{loadAppData().then(loaded=>{setData(loaded);const savedFilter=loaded.settings.tempFilter;if(savedFilter==='pending'||savedFilter==='active')setFilter('pending');else if(savedFilter==='completed')setFilter('completed');const savedView=loaded.settings.smallGoalsView;if(savedView==='bar')setGoalView('bar');const savedTab=loaded.settings.activeTab;if(savedTab==='today'||savedTab==='calendar'||savedTab==='goals'||savedTab==='profile')setTab(savedTab);else if(savedTab==='goal')setTab('goals');else if(savedTab==='schedule'||savedTab==='longterm')setTab('calendar');}).catch(e=>{setLoadError(String(e));Alert.alert('Storage error',String(e));}).finally(()=>setReady(true));},[]);
- useEffect(()=>{if(ready&&!loadError){setBusy(true);saveAppData(data).catch(e=>Alert.alert('Save error',String(e))).finally(()=>setBusy(false));}},[data,ready,loadError]);
- useEffect(()=>{const timer=setInterval(()=>setClock(new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})),30000);return()=>clearInterval(timer);},[]);
- const update=(fn:(d:AppData)=>AppData)=>setData(old=>fn(old));
- const changeTab=(next:Tab)=>{setTab(next);update(d=>({...d,settings:{...d.settings,activeTab:next}}));};
- const changeFilter=(next:'all'|'pending'|'completed')=>{setFilter(next);update(d=>({...d,settings:{...d.settings,tempFilter:next==='pending'?'active':next}}));};
- const changeGoalView=(next:'box'|'bar')=>{setGoalView(next);update(d=>({...d,settings:{...d.settings,smallGoalsView:next}}));};
- const open=(kind:Kind,id?:string)=>{
-  setEditId(id||null);setDraft(fresh());
-  if(id){
-   const o=kind==='task'?data.temporary.find(x=>x.id===id):kind==='today'?data.todayEvents.find(x=>x.id===id):kind==='calendar'?data.longTermEvents.find(x=>x.id===id):kind==='goal'?data.smallGoals.find(x=>x.id===id):undefined;
-   if(kind==='task'&&o){const x=o as Task;setDraft({...fresh(),title:x.text,date:x.date,priority:x.priority,category:x.category||''});}
-   if(kind==='today'&&o){const x=o as TodayEvent;setDraft({...fresh(),title:x.title,detail:x.notes,start:x.start,end:x.end,category:x.category});}
-   if(kind==='calendar'&&o){const x=o as LongEvent;setDraft({...fresh(),title:x.title,date:x.date,start:x.time,tag:x.tag});}
-   if(kind==='goal'&&o){const x=o as SmallGoal;setDraft({...fresh(),title:x.title,detail:x.desc,date:x.targetDate,status:x.status});}
-  }else if(kind==='calendar')setDraft(x=>({...x,date:selectedDate}));
-  setModal(kind);
- };
- const openGoalLinks=()=>{setLinkSelection(data.bigGoal.linkedGoalIds.filter(id=>data.smallGoals.some(g=>g.id===id)));setEditId(null);setModal('links');};
- const submit=()=>{
-  const title=draft.title.trim();if(modal!=='links'&&!title){Alert.alert('Required','Please enter a title.');return;}
-  if(modal==='task'&&draft.date!==''&&!validDate(draft.date)){Alert.alert('Invalid due date','Enter a valid date in YYYY-MM-DD format, or leave it empty.');return;}
-  if(modal==='task'&&!['low','normal','urgent'].includes(draft.priority.toLowerCase())){Alert.alert('Invalid priority','Choose low, normal, or urgent.');return;}
-  if((modal==='calendar'&&!validDate(draft.date))||(['goal','biggoal'].includes(modal||'')&&draft.date!==''&&!validDate(draft.date))){Alert.alert('Invalid date','Enter a valid date in YYYY-MM-DD format, or leave it empty when the date is optional.');return;}
-  if(modal==='today'){
-   const valid=(v:string)=>/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
-   if(!valid(draft.start)||!valid(draft.end)||draft.start>=draft.end){Alert.alert('Invalid time','Use 24-hour HH:MM times and make the end after the start.');return;}
-   if(data.todayEvents.some(e=>e.id!==editId&&draft.start<e.end&&draft.end>e.start)){Alert.alert('Overlapping schedule','This time overlaps another schedule item.');return;}
-  }
-  if(modal==='task')update(d=>({...d,temporary:editId?d.temporary.map(x=>x.id===editId?{...x,text:title,date:draft.date,priority:draft.priority as Task['priority'],category:draft.category}:x):[{id:uid(),text:title,date:draft.date,priority:draft.priority as Task['priority'],category:draft.category,completed:false},...d.temporary]}));
-  if(modal==='today')update(d=>({...d,todayEvents:editId?d.todayEvents.map(x=>x.id===editId?{...x,title,start:draft.start,end:draft.end,category:draft.category,notes:draft.detail}:x):[...d.todayEvents,{id:uid(),title,start:draft.start,end:draft.end,category:draft.category,notes:draft.detail,completed:false}]}));
-  if(modal==='calendar')update(d=>({...d,longTermEvents:editId?d.longTermEvents.map(x=>x.id===editId?{...x,title,date:draft.date,time:draft.start,tag:draft.tag}:x):[...d.longTermEvents,{id:uid(),title,date:draft.date,time:draft.start,tag:draft.tag}]}));
-  if(modal==='goal')update(d=>{if(editId)return {...d,smallGoals:d.smallGoals.map(x=>x.id===editId?{...x,title,desc:draft.detail,targetDate:draft.date,status:draft.status}:x)};const id=uid();return {...d,smallGoals:[{id,title,desc:draft.detail,targetDate:draft.date,status:draft.status,subtasks:[]},...d.smallGoals],bigGoal:{...d.bigGoal,linkedGoalIds:[...new Set([...d.bigGoal.linkedGoalIds,id])]}};});
-  if(modal==='biggoal')update(d=>({...d,bigGoal:{...d.bigGoal,title,desc:draft.detail,deadline:draft.date}}));
-  if(modal==='subtask'&&subGoal)update(d=>({...d,smallGoals:d.smallGoals.map(g=>g.id===subGoal?{...g,subtasks:editId?g.subtasks.map(x=>x.id===editId?{...x,text:title}:x):[...g.subtasks,{id:uid(),text:title,done:false}]}:g)}));
-  if(modal==='links')update(d=>({...d,bigGoal:{...d.bigGoal,linkedGoalIds:linkSelection}}));
-  setModal(null);
- };
- const remove=(kind:'task'|'today'|'calendar'|'goal',id:string)=>Alert.alert('Delete item?','This action cannot be undone.',[{text:'Cancel',style:'cancel'},{text:'Delete',style:'destructive',onPress:()=>update(d=>kind==='task'?({...d,temporary:d.temporary.filter(x=>x.id!==id)}):kind==='today'?({...d,todayEvents:d.todayEvents.filter(x=>x.id!==id)}):kind==='calendar'?({...d,longTermEvents:d.longTermEvents.filter(x=>x.id!==id)}):({...d,smallGoals:d.smallGoals.filter(x=>x.id!==id)}))}]);
- const toggleTask=(id:string)=>update(d=>({...d,temporary:d.temporary.map(x=>x.id===id?{...x,completed:!x.completed}:x)}));
- const toggleToday=(id:string)=>update(d=>({...d,todayEvents:d.todayEvents.map(x=>x.id===id?{...x,completed:!x.completed}:x)}));
- const toggleSub=(goalId:string,id:string)=>update(d=>({...d,smallGoals:d.smallGoals.map(g=>g.id===goalId?{...g,subtasks:g.subtasks.map(x=>x.id===id?{...x,done:!x.done}:x)}:g)}));
- const filtered=data.temporary.filter(x=>(filter==='all'||(filter==='pending'?!x.completed:x.completed))&&`${x.text} ${x.category||''} ${x.priority}`.toLowerCase().includes(search.toLowerCase()));
- const dayEvents=data.longTermEvents.filter(x=>x.date===selectedDate).sort((a,b)=>a.time.localeCompare(b.time));
- const linkedGoals=data.smallGoals.filter(g=>data.bigGoal.linkedGoalIds.includes(g.id)); const goalProgress=linkedGoals.length?Math.round(linkedGoals.filter(g=>g.status==='completed').length/linkedGoals.length*100):0;
- const monthDays=useMemo(()=>{const offset=new Date(month.getFullYear(),month.getMonth(),1).getDay(),count=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();return [...Array(offset).fill(0),...Array.from({length:count},(_,i)=>i+1)];},[month]);
-const exportData=async()=>{try{let imageDataUri:string|null=null;const avatar=data.profile.avatarUri;if(avatar){if(avatar.startsWith('data:image/'))imageDataUri=avatar;else{const encoded=await FileSystem.readAsStringAsync(avatar,{encoding:FileSystem.EncodingType.Base64});const ext=avatar.toLowerCase().includes('.png')?'png':'jpeg';imageDataUri=`data:image/${ext};base64,${encoded}`;}}const uri=FileSystem.documentDirectory+'focusflow-backup.json';if(!uri)throw new Error('App document storage is unavailable.');await FileSystem.writeAsStringAsync(uri,exportAppData(data,imageDataUri));if(await Sharing.isAvailableAsync())await Sharing.shareAsync(uri,{mimeType:'application/json',dialogTitle:'Export FocusFlow backup'});else Alert.alert('Backup saved',uri);}catch(e){Alert.alert('Export failed',String(e));}};
-const importData=async()=>{try{const result=await DocumentPicker.getDocumentAsync({type:['application/json','text/json','text/plain'],copyToCacheDirectory:true});if(result.canceled)return;const json=await FileSystem.readAsStringAsync(result.assets[0].uri);Alert.alert('Replace local data?','The selected backup will replace all current FocusFlow data.',[{text:'Cancel',style:'cancel'},{text:'Import backup',onPress:async()=>{try{const parsed=JSON.parse(json) as Record<string,any>;const profile=parsed.profile&&typeof parsed.profile==='object'?parsed.profile as Record<string,unknown>:null;const legacyAvatar=profile?.avatarData??profile?.avatar;if(typeof legacyAvatar==='string'){const match=legacyAvatar.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\r\n]+)$/i);if(!match)throw new Error('Backup profile image is invalid.');const extension=match[1].toLowerCase()==='jpg'?'jpeg':match[1].toLowerCase();const destination=`${FileSystem.documentDirectory}restored-avatar-${Date.now()}.${extension}`;await FileSystem.writeAsStringAsync(destination,match[2].replace(/\s/g,''),{encoding:FileSystem.EncodingType.Base64});profile!.avatarUri=destination;}setData(await importAppData(JSON.stringify(parsed)));setLoadError(null);Alert.alert('Backup restored','Your FocusFlow data has been restored.');}catch(e){Alert.alert('Import failed',String(e));}}}]);}catch(e){Alert.alert('Import failed',String(e));}};
- const pickAvatar=async()=>{try{const p=await ImagePicker.requestMediaLibraryPermissionsAsync();if(!p.granted){Alert.alert('Permission needed','Allow photo access to choose a profile image.');return;}const r=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],allowsEditing:true,aspect:[1,1],quality:.8});if(!r.canceled){const target=`${FileSystem.documentDirectory}avatar-${Date.now()}.jpg`;await FileSystem.copyAsync({from:r.assets[0].uri,to:target});update(d=>({...d,profile:{...d.profile,avatarUri:target}}));}}catch(e){Alert.alert('Image selection failed',String(e));}};
- const reset=()=>Alert.alert('Reset FocusFlow?','This will replace all local tasks, schedules, events, goals, and profile data with the starter sample. Export a backup first if you may need the current data.',[{text:'Cancel',style:'cancel'},{text:'Reset local data',style:'destructive',onPress:async()=>{try{await resetAppData();setData(initialData);setLoadError(null);}catch(e){Alert.alert('Reset failed',String(e));}}}]);
- const add=(label:string,fn:()=>void)=><TouchableOpacity style={s.primaryBtn} onPress={fn}><Text style={s.primaryText}>＋ {label}</Text></TouchableOpacity>;
- const card=(child:React.ReactNode)=><View style={[s.card,tab==='goals'&&goalView==='bar'&&{paddingVertical:8,backgroundColor:'#f8fafc'}]}>{child}</View>;
- const heading=(title:string,sub?:string)=><View style={{marginBottom:14}}><Text style={s.heading}>{title}</Text>{!!sub&&<Text style={s.sub}>{sub}</Text>}</View>;
- const deleteButton=(fn:()=>void)=><TouchableOpacity onPress={fn}><Text style={s.delete}>Delete</Text></TouchableOpacity>;
- const taskScreen=()=><>{heading('My Tasks','Capture and prioritize your next actions')}<TextInput value={search} onChangeText={setSearch} placeholder="Search tasks" style={s.input}/><View style={s.chips}>{(['all','pending','completed'] as const).map(x=><TouchableOpacity key={x} onPress={()=>changeFilter(x)} style={[s.chip,filter===x&&s.chipOn]}><Text style={[s.chipText,filter===x&&s.chipTextOn]}>{x[0].toUpperCase()+x.slice(1)}</Text></TouchableOpacity>)}</View>{data.temporary.some(x=>x.completed)&&<TouchableOpacity onPress={()=>Alert.alert('Clear completed tasks?','Completed tasks will be removed from this device.',[{text:'Cancel',style:'cancel'},{text:'Clear',style:'destructive',onPress:()=>update(d=>({...d,temporary:d.temporary.filter(x=>!x.completed)}))}])}><Text style={s.edit}>Clear completed</Text></TouchableOpacity>}{add('Add task',()=>open('task'))}{filtered.length?filtered.map(x=>card(<View key={x.id} style={s.row}><TouchableOpacity onPress={()=>toggleTask(x.id)} style={[s.check,x.completed&&s.checked]}><Text style={{color:'#fff'}}>{x.completed?'✓':''}</Text></TouchableOpacity><TouchableOpacity style={{flex:1}} onPress={()=>open('task',x.id)}><Text style={[s.itemTitle,x.completed&&s.strike]}>{x.text}</Text><Text style={s.meta}>{x.priority.toUpperCase()} · {x.date}{x.category?` · ${x.category}`:''}</Text></TouchableOpacity>{deleteButton(()=>remove('task',x.id))}</View>)):card(<Text style={s.empty}>{search?'No matching tasks':'No tasks yet'}</Text>)}</>;
-const todayScreen=()=><>{heading('Today Schedule','Daily time blocks')}{card(<View style={s.rowBetween}><Text style={s.meta}>Current local time</Text><Text style={s.sectionTitle}>{clock}</Text></View>)}{add('Add schedule',()=>open('today'))}<View style={s.timeline}>{Array.from({length:18},(_,i)=>i+6).map(hour=>{const hourItems=data.todayEvents.filter(e=>Number(e.start.slice(0,2))===hour).sort((a,b)=>a.start.localeCompare(b.start));const label=`${hour%12||12}:00 ${hour>=12?'PM':'AM'}`;return <View key={hour} style={s.timeRow}><Text style={s.timeLabel}>{label}</Text><View style={s.timeSlot}>{hourItems.map(e=><View key={e.id} style={s.timeEvent}><View style={s.row}><TouchableOpacity style={[s.check,e.completed&&s.checked]} onPress={()=>toggleToday(e.id)}><Text style={{color:'#fff'}}>{e.completed?'✓':''}</Text></TouchableOpacity><TouchableOpacity style={{flex:1}} onPress={()=>open('today',e.id)}><Text style={s.itemTitle}>{e.title}</Text><Text style={s.meta}>{e.start} – {e.end} · {e.category}</Text>{!!e.notes&&<Text style={s.meta}>{e.notes}</Text>}</TouchableOpacity>{deleteButton(()=>remove('today',e.id))}</View></View>)}<TouchableOpacity style={s.slotAdd} onPress={()=>{const start=`${String(hour).padStart(2,'0')}:00`;const end=hour===23?'23:59':`${String(hour+1).padStart(2,'0')}:00`;setDraft({...fresh(),start,end});setEditId(null);setModal('today');}}><Text style={s.meta}>＋</Text></TouchableOpacity></View></View>})}</View>{card(<Text style={s.meta}>{data.todayEvents.filter(e=>e.completed).length} of {data.todayEvents.length} schedules completed</Text>)}</>;
- const calendarScreen=()=><>{heading('Calendar','Select a date to view and manage events')}{card(<><View style={s.rowBetween}><TouchableOpacity onPress={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}><Text style={s.nav}>‹</Text></TouchableOpacity><Text style={s.itemTitle}>{month.toLocaleString('en-US',{month:'long',year:'numeric'})}</Text><TouchableOpacity onPress={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}><Text style={s.nav}>›</Text></TouchableOpacity></View><View style={s.grid}>{['S','M','T','W','T','F','S'].map((x,i)=><Text key={i} style={s.dayLabel}>{x}</Text>)}{monthDays.map((day,i)=>{const date=day?`${month.getFullYear()}-${String(month.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`:'';const has=data.longTermEvents.some(x=>x.date===date);return <TouchableOpacity key={i} disabled={!day} onPress={()=>setSelectedDate(date)} style={[s.dayCell,date===selectedDate&&s.daySelected,date===dateToday()&&s.todayCell]}><Text style={[s.dayText,date===selectedDate&&{color:'#fff'}]}>{day||''}</Text>{has&&<View style={s.dot}/>}</TouchableOpacity>;})}</View></>)}<View style={s.rowBetween}><Text style={s.sectionTitle}>{selectedDate}</Text>{add('Add event',()=>open('calendar'))}</View>{dayEvents.map(e=>card(<View key={e.id} style={s.row}><TouchableOpacity style={{flex:1}} onPress={()=>open('calendar',e.id)}><Text style={s.itemTitle}>{e.title}</Text><Text style={s.meta}>{e.time} · {e.tag}</Text></TouchableOpacity>{deleteButton(()=>remove('calendar',e.id))}</View>))}{!dayEvents.length&&<Text style={s.empty}>No events for this date</Text>}</>;
- const goalsScreen=()=><>{heading('Goals','Big goal and smaller milestones')}{card(<><Text style={s.eyebrow}>MAIN GOAL</Text><Text style={s.goalTitle}>{data.bigGoal.title}</Text><Text style={s.meta}>{data.bigGoal.desc}</Text><Text style={s.meta}>Deadline: {data.bigGoal.deadline||'Not set'}</Text><Text style={s.meta}>{linkedGoals.filter(g=>g.status==='completed').length} of {linkedGoals.length} linked milestones complete</Text><View style={s.progress}><View style={[s.progressFill,{width:`${goalProgress}%`}]}/></View><TouchableOpacity onPress={()=>update(d=>({...d,bigGoal:{...d.bigGoal,completed:!d.bigGoal.completed}}))}><Text style={s.edit}>{data.bigGoal.completed?'Mark main goal active':'Mark main goal complete'}</Text></TouchableOpacity><TouchableOpacity style={s.secondaryBtn} onPress={openGoalLinks}><Text style={s.secondaryText}>Link small goals</Text></TouchableOpacity><TouchableOpacity style={s.secondaryBtn} onPress={()=>{setDraft({...fresh(),title:data.bigGoal.title,detail:data.bigGoal.desc,date:data.bigGoal.deadline||''});setEditId(null);setModal('biggoal');}}><Text style={s.secondaryText}>Edit main goal</Text></TouchableOpacity></>)}<View style={s.rowBetween}><Text style={s.sectionTitle}>Milestones</Text><TouchableOpacity onPress={()=>changeGoalView('box')} style={[s.chip,goalView==='box'&&s.chipOn]}><Text style={[s.chipText,goalView==='box'&&s.chipTextOn]}>Box</Text></TouchableOpacity><TouchableOpacity onPress={()=>changeGoalView('bar')} style={[s.chip,goalView==='bar'&&s.chipOn]}><Text style={[s.chipText,goalView==='bar'&&s.chipTextOn]}>Bar</Text></TouchableOpacity>{add('Add goal',()=>open('goal'))}</View>{data.smallGoals.map(g=>{const done=g.subtasks.filter(x=>x.done).length;return card(<View key={g.id}><View style={s.rowBetween}><TouchableOpacity style={{flex:1}} onPress={()=>open('goal',g.id)}><Text style={s.itemTitle}>{g.title}</Text><Text style={s.meta}>{g.status} · {g.targetDate||'No deadline'}</Text><Text style={s.meta}>{g.desc}</Text></TouchableOpacity>{deleteButton(()=>remove('goal',g.id))}</View><TouchableOpacity onPress={()=>update(d=>({...d,smallGoals:d.smallGoals.map(x=>x.id===g.id?{...x,status:x.status==='completed'?'in-progress':'completed'}:x)}))}><Text style={s.edit}>{g.status==='completed'?'Mark active':'Mark complete'}</Text></TouchableOpacity>{g.subtasks.map(st=><View key={st.id} style={s.subRow}><TouchableOpacity style={{flex:1}} onPress={()=>toggleSub(g.id,st.id)}><Text style={{color:st.done?C.green:C.muted}}>{st.done?'☑':'□'} {st.text}</Text></TouchableOpacity><TouchableOpacity onPress={()=>{setSubGoal(g.id);setEditId(st.id);setDraft({...fresh(),title:st.text});setModal('subtask');}}><Text style={s.edit}>Edit</Text></TouchableOpacity><TouchableOpacity onPress={()=>Alert.alert('Delete subtask?','This action cannot be undone.',[{text:'Cancel',style:'cancel'},{text:'Delete',style:'destructive',onPress:()=>update(d=>({...d,smallGoals:d.smallGoals.map(z=>z.id===g.id?{...z,subtasks:z.subtasks.filter(q=>q.id!==st.id)}:z)}))}])}><Text style={s.delete}>×</Text></TouchableOpacity></View>)}<TouchableOpacity onPress={()=>{setSubGoal(g.id);setEditId(null);setDraft(fresh());setModal('subtask');}}><Text style={s.edit}>＋ Add subtask</Text></TouchableOpacity><Text style={s.meta}>{done}/{g.subtasks.length} subtasks complete</Text><View style={s.progress}><View style={[s.progressFill,{width:`${g.subtasks.length?done/g.subtasks.length*100:0}%`}]}/></View></View>);})}</>;
- const profileScreen=()=><>{heading('Profile & Data','Your information stays on this device')}{card(<><TouchableOpacity onPress={pickAvatar} style={s.avatarWrap}><Image source={data.profile.avatarUri ? {uri:data.profile.avatarUri} : require('./assets/original-profile-avatar.jpg')} style={s.avatarImage}/></TouchableOpacity><TouchableOpacity onPress={pickAvatar}><Text style={s.edit}>Choose profile photo</Text></TouchableOpacity><Text style={s.eyebrow}>DISPLAY NAME</Text><TextInput style={s.input} value={data.profile.name} onChangeText={v=>update(d=>({...d,profile:{...d.profile,name:v}}))}/><Text style={s.eyebrow}>BIO</Text><TextInput style={[s.input,{height:84}]} multiline value={data.profile.bio} onChangeText={v=>update(d=>({...d,profile:{...d.profile,bio:v}}))}/><Text style={s.meta}>Local database: SQLite · {busy?'Saving…':'Saved'}</Text></>)}{add('Export backup JSON',exportData)}{add('Import backup JSON',importData)}<TouchableOpacity style={s.dangerBtn} onPress={reset}><Text style={s.primaryText}>Reset local data</Text></TouchableOpacity></>;
-  if(!ready)return <SafeAreaView edges={['top']} style={s.safe}><Text style={s.loading}>FocusFlow is preparing your offline workspace…</Text></SafeAreaView>;
- if(loadError)return <SafeAreaView edges={['top']} style={s.safe}><ExpoStatusBar style="dark"/><View style={s.content}><Text style={s.heading}>Saved data needs attention</Text><Text style={s.sub}>The saved database could not be read. Its contents have been left untouched. Restore from a JSON backup or reset local data to continue.</Text><TouchableOpacity style={s.secondaryBtn} onPress={importData}><Text style={s.secondaryText}>Import backup JSON</Text></TouchableOpacity><TouchableOpacity style={s.dangerBtn} onPress={reset}><Text style={s.primaryText}>Reset local data…</Text></TouchableOpacity></View></SafeAreaView>;
- const tabs:[Tab,string,string][]=[['tasks','Tasks','✓'],['today','Today','◷'],['calendar','Calendar','▦'],['goals','Goals','◎'],['profile','Profile','○']];
-const fields=()=> <><TextInput placeholder="Title" value={draft.title} onChangeText={v=>setDraft(x=>({...x,title:v}))} style={s.input}/>{['today','goal','biggoal'].includes(modal||'')&&<TextInput placeholder="Description / Notes" value={draft.detail} onChangeText={v=>setDraft(x=>({...x,detail:v}))} style={[s.input,{height:78}]} multiline/>}{['task','calendar','goal','biggoal'].includes(modal||'')&&<TextInput placeholder="Date (YYYY-MM-DD)" value={draft.date} onChangeText={v=>setDraft(x=>({...x,date:v}))} style={s.input}/ >}{['today','calendar'].includes(modal||'')&&<TextInput placeholder="Start / event time (HH:MM)" value={draft.start} onChangeText={v=>setDraft(x=>({...x,start:v}))} style={s.input}/ >}{modal==='today'&&<><TextInput placeholder="End time (HH:MM)" value={draft.end} onChangeText={v=>setDraft(x=>({...x,end:v}))} style={s.input}/><Text style={s.eyebrow}>CATEGORY</Text><View style={s.chips}>{(['work','study','personal','health'] as const).map(v=><TouchableOpacity key={v} style={[s.chip,draft.category===v&&s.chipOn]} onPress={()=>setDraft(x=>({...x,category:v}))}><Text style={[s.chipText,draft.category===v&&s.chipTextOn]}>{v}</Text></TouchableOpacity>)}</View></>}{modal==='calendar'&&<><Text style={s.eyebrow}>COLOR TAG</Text><View style={s.chips}>{(['indigo','emerald','amber','rose'] as const).map(v=><TouchableOpacity key={v} style={[s.chip,draft.tag===v&&s.chipOn]} onPress={()=>setDraft(x=>({...x,tag:v}))}><Text style={[s.chipText,draft.tag===v&&s.chipTextOn]}>{v[0].toUpperCase()+v.slice(1)}</Text></TouchableOpacity>)}</View></>}{modal==='goal'&&<><Text style={s.eyebrow}>STATUS</Text><View style={s.chips}>{(['todo','in-progress','completed'] as const).map(v=><TouchableOpacity key={v} style={[s.chip,draft.status===v&&s.chipOn]} onPress={()=>setDraft(x=>({...x,status:v}))}><Text style={[s.chipText,draft.status===v&&s.chipTextOn]}>{v==='todo'?'To Do':v==='in-progress'?'In Progress':'Completed'}</Text></TouchableOpacity>)}</View></>}{modal==='task'&&<><Text style={s.eyebrow}>PRIORITY</Text><View style={s.chips}>{(['low','normal','urgent'] as const).map(v=><TouchableOpacity key={v} style={[s.chip,draft.priority===v&&s.chipOn]} onPress={()=>setDraft(x=>({...x,priority:v}))}><Text style={[s.chipText,draft.priority===v&&s.chipTextOn]}>{v==='urgent'?'High':v==='normal'?'Normal':'Low'}</Text></TouchableOpacity>)}</View><TextInput placeholder="Category" value={draft.category} onChangeText={v=>setDraft(x=>({...x,category:v}))} style={s.input}/></>}</>;
- return <SafeAreaView edges={['top']} style={s.safe}><ExpoStatusBar style="dark"/><StatusBar barStyle="dark-content"/><View style={s.header}><View><Text style={s.brand}>FocusFlow</Text><Text style={s.tagline}>Offline Productivity</Text></View><Image source={data.profile.avatarUri ? {uri:data.profile.avatarUri} : require('./assets/original-profile-avatar.jpg')} style={s.headerAvatar}/></View><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>{tab==='tasks'?taskScreen():tab==='today'?todayScreen():tab==='calendar'?calendarScreen():tab==='goals'?goalsScreen():profileScreen()}</ScrollView><View style={[s.tabBar,{height:60+insets.bottom,paddingBottom:insets.bottom>0?insets.bottom:8}]}>{tabs.map(([id,label,icon])=><TouchableOpacity key={id} style={s.tab} onPress={()=>changeTab(id)}><Text style={[s.tabIcon,tab===id&&{color:C.brand}]}>{icon}</Text><Text style={[s.tabLabel,tab===id&&{color:C.brand,fontWeight:'800'}]}>{label}</Text></TouchableOpacity>)}</View><Modal visible={!!modal} transparent animationType="slide" onRequestClose={()=>setModal(null)}><KeyboardAvoidingView behavior={Platform.OS==='ios'?'padding':undefined} style={s.modalBackdrop}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.modalCard}><View style={s.rowBetween}><Text style={s.sectionTitle}>{editId?'Edit':'Add'} {modal==='task'?'Task':modal==='today'?'Schedule':modal==='calendar'?'Calendar Event':modal==='goal'?'Goal':modal==='subtask'?'Subtask':modal==='links'?'Link Small Goals':'Main Goal'}</Text><TouchableOpacity onPress={()=>setModal(null)}><Text style={s.delete}>Close</Text></TouchableOpacity></View>{modal==='links'?<View>{data.smallGoals.map(g=><TouchableOpacity key={g.id} style={s.card} onPress={()=>setLinkSelection(current=>current.includes(g.id)?current.filter(id=>id!==g.id):[...current,g.id])}><Text style={s.itemTitle}>{linkSelection.includes(g.id)?'☑':'□'} {g.title}</Text><Text style={s.meta}>{g.desc}</Text></TouchableOpacity>)}</View>:fields()}<TouchableOpacity style={s.primaryBtn} onPress={submit}><Text style={s.primaryText}>Save</Text></TouchableOpacity></ScrollView></KeyboardAvoidingView></Modal></SafeAreaView>;
+  // On mount, load persisted app data and restore saved filter, goal view, and active tab; report errors.
+  useEffect(() => {
+    loadAppData()
+      .then((loaded) => {
+        setData(loaded);
+        const savedFilter = loaded.settings.tempFilter;
+        if (savedFilter === 'pending' || savedFilter === 'active') setFilter('pending');
+        else if (savedFilter === 'completed') setFilter('completed');
+        const savedView = loaded.settings.smallGoalsView;
+        if (savedView === 'bar') setGoalView('bar');
+        const savedTab = loaded.settings.activeTab;
+        if (savedTab === 'today' || savedTab === 'calendar' || savedTab === 'goals' || savedTab === 'profile') setTab(savedTab);
+        else if (savedTab === 'goal') setTab('goals');
+        else if (savedTab === 'schedule' || savedTab === 'longterm') setTab('calendar');
+      })
+      .catch((e) => {
+        setLoadError(String(e));
+        notify('Storage error', String(e));
+      })
+      .finally(() => setReady(true));
+  }, []);
+
+  // Whenever data changes, persist it to storage (with busy indicator).
+  useEffect(() => {
+    if (ready && !loadError) {
+      setBusy(true);
+      saveAppData(data)
+        .catch((e) => notify('Save error', String(e)))
+        .finally(() => setBusy(false));
+    }
+  }, [data, ready, loadError]);
+
+  // Update the clock cleanly without triggering unnecessary renders when the minute has not changed.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const next = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'});
+      setClock((prev) => (prev === next ? prev : next));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    };
+  }, []);
+
+  // Apply an updater function to the app data state immutably.
+  const update = (fn: (d: AppData) => AppData) => setData((old) => fn(old));
+
+  // Switch the active tab and persist it in settings.
+  const changeTab = (next: Tab) => {
+    setTab(next);
+    update((d) => ({...d, settings: {...d.settings, activeTab: next}}));
+  };
+
+  // Switch the task filter (all/pending/completed) and persist it in settings.
+  const changeFilter = (next: 'all' | 'pending' | 'completed') => {
+    setFilter(next);
+    update((d) => ({...d, settings: {...d.settings, tempFilter: next === 'pending' ? 'active' : next}}));
+  };
+
+  // Switch the small-goals display view (box/bar) and persist it in settings.
+  const changeGoalView = (next: 'box' | 'bar') => {
+    setGoalView(next);
+    update((d) => ({...d, settings: {...d.settings, smallGoalsView: next}}));
+  };
+
+  // Open the add/edit modal for a kind, optionally prefilled from an existing item id.
+  // When kind === 'today' and start/end are supplied, pre-fills those times on the draft.
+  const open = (kind: Kind, id?: string, start?: string, end?: string) => {
+    setEditId(id || null);
+    setDraft(fresh());
+    if (id) {
+      const o =
+        kind === 'task'
+          ? data.temporary.find((x) => x.id === id)
+          : kind === 'today'
+            ? data.todayEvents.find((x) => x.id === id)
+            : kind === 'calendar'
+              ? data.longTermEvents.find((x) => x.id === id)
+              : kind === 'goal'
+                ? data.smallGoals.find((x) => x.id === id)
+                : undefined;
+      if (kind === 'task' && o) {
+        const x = o as Task;
+        setDraft({...fresh(), title: x.text, date: x.date, priority: x.priority, category: x.category || ''});
+      }
+      if (kind === 'today' && o) {
+        const x = o as TodayEvent;
+        setDraft({...fresh(), title: x.title, detail: x.notes, start: x.start, end: x.end, category: x.category});
+      }
+      if (kind === 'calendar' && o) {
+        const x = o as LongEvent;
+        setDraft({...fresh(), title: x.title, date: x.date, start: x.time, tag: x.tag});
+      }
+      if (kind === 'goal' && o) {
+        const x = o as SmallGoal;
+        setDraft({...fresh(), title: x.title, detail: x.desc, date: x.targetDate, status: x.status});
+      }
+    } else if (kind === 'calendar') {
+      setDraft((x) => ({...x, date: selectedDate}));
+    } else if (kind === 'today' && start) {
+      setDraft((x) => ({...x, start, end: end ?? x.end}));
+    }
+    setModal(kind);
+  };
+
+  // Open the links modal to choose which small goals link to the big goal.
+  const openGoalLinks = () => {
+    setLinkSelection(data.bigGoal.linkedGoalIds.filter((id) => data.smallGoals.some((g) => g.id === id)));
+    setEditId(null);
+    setModal('links');
+  };
+
+  // Validate and submit the draft: create or update a task, schedule, calendar event, goal, big goal, subtask, or links.
+  const submit = () => {
+    const title = draft.title.trim();
+    if (modal !== 'links' && !title) {
+      notify('Required', 'Please enter a title.');
+      return;
+    }
+    if (modal === 'task' && draft.date !== '' && !validDate(draft.date)) {
+      notify('Invalid due date', 'Enter a valid date in YYYY-MM-DD format, or leave it empty.');
+      return;
+    }
+    if (modal === 'task' && !['low', 'normal', 'urgent'].includes(draft.priority.toLowerCase())) {
+      notify('Invalid priority', 'Choose low, normal, or urgent.');
+      return;
+    }
+    if ((modal === 'calendar' && !validDate(draft.date)) || (['goal', 'biggoal'].includes(modal || '') && draft.date !== '' && !validDate(draft.date))) {
+      notify('Invalid date', 'Enter a valid date in YYYY-MM-DD format, or leave it empty when the date is optional.');
+      return;
+    }
+    if (modal === 'today') {
+      const valid = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+      if (!valid(draft.start) || !valid(draft.end) || draft.start >= draft.end) {
+        notify('Invalid time', 'Use 24-hour HH:MM times and make the end after the start.');
+        return;
+      }
+      if (hasScheduleOverlap(data.todayEvents, draft.start, draft.end, editId)) {
+        notify('Overlapping schedule', 'This time overlaps another schedule item.');
+        return;
+      }
+    }
+    if (modal === 'task')
+      update((d) => ({
+        ...d,
+        temporary: editId
+          ? d.temporary.map((x) =>
+              x.id === editId
+                ? {...x, text: title, date: draft.date, priority: draft.priority as Task['priority'], category: draft.category}
+                : x
+            )
+          : [{id: uid(), text: title, date: draft.date, priority: draft.priority as Task['priority'], category: draft.category, completed: false}, ...d.temporary],
+      }));
+    if (modal === 'today')
+      update((d) => ({
+        ...d,
+        todayEvents: editId
+          ? d.todayEvents.map((x) =>
+              x.id === editId ? {...x, title, start: draft.start, end: draft.end, category: draft.category, notes: draft.detail} : x
+            )
+          : [...d.todayEvents, {id: uid(), title, start: draft.start, end: draft.end, category: draft.category, notes: draft.detail, completed: false}],
+      }));
+    if (modal === 'calendar')
+      update((d) => ({
+        ...d,
+        longTermEvents: editId
+          ? d.longTermEvents.map((x) => (x.id === editId ? {...x, title, date: draft.date, time: draft.start, tag: draft.tag} : x))
+          : [...d.longTermEvents, {id: uid(), title, date: draft.date, time: draft.start, tag: draft.tag}],
+      }));
+    if (modal === 'goal')
+      update((d) => {
+        if (editId) return {...d, smallGoals: d.smallGoals.map((x) => (x.id === editId ? {...x, title, desc: draft.detail, targetDate: draft.date, status: draft.status} : x))};
+        const id = uid();
+        return {
+          ...d,
+          smallGoals: [{id, title, desc: draft.detail, targetDate: draft.date, status: draft.status, subtasks: []}, ...d.smallGoals],
+          bigGoal: {...d.bigGoal, linkedGoalIds: [...new Set([...d.bigGoal.linkedGoalIds, id])]},
+        };
+      });
+    if (modal === 'biggoal') update((d) => ({...d, bigGoal: {...d.bigGoal, title, desc: draft.detail, deadline: draft.date}}));
+    if (modal === 'subtask' && subGoal)
+      update((d) => ({
+        ...d,
+        smallGoals: d.smallGoals.map((g) =>
+          g.id === subGoal ? {...g, subtasks: editId ? g.subtasks.map((x) => (x.id === editId ? {...x, text: title} : x)) : [...g.subtasks, {id: uid(), text: title, done: false}]} : g
+        ),
+      }));
+    if (modal === 'links') update((d) => ({...d, bigGoal: {...d.bigGoal, linkedGoalIds: linkSelection}}));
+    setModal(null);
+  };
+
+  // Delete a task, schedule, calendar event, or goal after user confirmation.
+  // When deleting a small goal, also remove its ID from bigGoal.linkedGoalIds so progress stays accurate.
+  const remove = (kind: 'task' | 'today' | 'calendar' | 'goal', id: string) =>
+    confirmAction('Delete item?', 'This action cannot be undone.', 'Delete', () =>
+      update((d) =>
+        kind === 'task'
+          ? {...d, temporary: d.temporary.filter((x) => x.id !== id)}
+          : kind === 'today'
+            ? {...d, todayEvents: d.todayEvents.filter((x) => x.id !== id)}
+            : kind === 'calendar'
+              ? {...d, longTermEvents: d.longTermEvents.filter((x) => x.id !== id)}
+              : {
+                  ...d,
+                  smallGoals: d.smallGoals.filter((x) => x.id !== id),
+                  bigGoal: {...d.bigGoal, linkedGoalIds: d.bigGoal.linkedGoalIds.filter((x) => x !== id)},
+                },
+      ),
+    );
+
+  // Quickly prepend a new temporary task directly from the Tasks bar.
+  const quickAddTask = (text: string, priority: Priority) =>
+    update((d) => ({
+      ...d,
+      temporary: [{id: uid(), text, completed: false, priority, date: dateToday()}, ...d.temporary],
+    }));
+
+  // Move a small goal up or down in the list order.
+  const moveGoal = (index: number, direction: -1 | 1) =>
+    update((d) => {
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= d.smallGoals.length) return d;
+      const next = [...d.smallGoals];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIndex, 0, moved);
+      return {...d, smallGoals: next};
+    });
+
+  // Scroll smoothly to a Small Goal card and temporarily highlight it when tapped from the Journey Roadmap.
+  const jumpToGoal = (goalId: string) => {
+    const cardOffset = goalCardY.current[goalId];
+    if (typeof cardOffset === 'number') {
+      scrollRef.current?.scrollTo({y: Math.max(0, goalsContainerY.current + cardOffset - 12), animated: true});
+    }
+    setHighlightedGoalId(goalId);
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightedGoalId(null), 2600);
+  };
+
+  // Toggle completion of a task.
+  const toggleTask = (id: string) => update((d) => ({...d, temporary: d.temporary.map((x) => (x.id === id ? {...x, completed: !x.completed} : x))}));
+
+  // Toggle completion of a today schedule event.
+  const toggleToday = (id: string) => update((d) => ({...d, todayEvents: d.todayEvents.map((x) => (x.id === id ? {...x, completed: !x.completed} : x))}));
+
+  // Toggle completion of a subtask within a small goal.
+  const toggleSub = (goalId: string, id: string) =>
+    update((d) => ({...d, smallGoals: d.smallGoals.map((g) => g.id === goalId ? {...g, subtasks: g.subtasks.map((x) => x.id === id ? {...x, done: !x.done} : x)} : g)}));
+
+  // Filter tasks by the active filter and search text.
+  const filtered = data.temporary.filter(
+    (x) =>
+      (filter === 'all' || (filter === 'pending' ? !x.completed : x.completed)) &&
+      `${x.text} ${x.category || ''} ${x.priority}`.toLowerCase().includes(search.toLowerCase()),
+  );
+  // Compute linked small goals and overall progress percent for the big goal.
+  const linkedGoals = data.smallGoals.filter((g) => data.bigGoal.linkedGoalIds.includes(g.id));
+  const goalProgress = linkedGoals.length ? Math.round((linkedGoals.filter((g) => g.status === 'completed').length / linkedGoals.length) * 100) : 0;
+
+  // Export app data to a JSON backup (embedding the avatar image) and share on native or download on web.
+  const exportData = async () => {
+    try {
+      let imageDataUri: string | null = null;
+      const avatar = data.profile.avatarUri;
+      if (avatar) {
+        if (avatar.startsWith('data:image/')) {
+          imageDataUri = avatar;
+        } else if (Platform.OS !== 'web') {
+          const encoded = await FileSystem.readAsStringAsync(avatar, {encoding: FileSystem.EncodingType.Base64});
+          const ext = avatar.toLowerCase().includes('.png') ? 'png' : 'jpeg';
+          imageDataUri = `data:image/${ext};base64,${encoded}`;
+        }
+      }
+      const payload = exportAppData(data, imageDataUri);
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        const blob = new Blob([payload], {type: 'application/json'});
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `focusflow_backup_${dateToday()}.json`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+        notify('Backup exported', 'Downloaded JSON backup file.');
+        return;
+      }
+      const uri = FileSystem.documentDirectory ? `${FileSystem.documentDirectory}focusflow-backup.json` : null;
+      if (!uri) throw new Error('App document storage is unavailable.');
+      await FileSystem.writeAsStringAsync(uri, payload);
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, {mimeType: 'application/json', dialogTitle: 'Export FocusFlow backup'});
+      else notify('Backup saved', uri);
+    } catch (e) {
+      notify('Export failed', String(e));
+    }
+  };
+
+  // Pick a backup JSON file via document picker, validate size/schema before confirmation, restore avatar if present, and import data.
+  const importData = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({type: ['application/json', 'text/json', 'text/plain'], copyToCacheDirectory: true});
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (typeof asset.size === 'number' && asset.size > MAX_BACKUP_BYTES) {
+        throw new Error('Backup file exceeds the 5 MB safety limit.');
+      }
+      const json =
+        Platform.OS === 'web'
+          ? asset.file
+            ? await asset.file.text()
+            : await (await fetch(asset.uri)).text()
+          : await FileSystem.readAsStringAsync(asset.uri);
+      parseBackupJson(json);
+      const parsed = JSON.parse(json) as Record<string, any>;
+      const profile = parsed.profile && typeof parsed.profile === 'object' ? (parsed.profile as Record<string, unknown>) : null;
+      const legacyAvatar = profile?.avatarData ?? profile?.avatar;
+      let avatarMatch: RegExpMatchArray | null = null;
+      if (typeof legacyAvatar === 'string' && legacyAvatar.trim() !== '') {
+        avatarMatch = legacyAvatar.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\r\n]+)$/i);
+        if (!avatarMatch) throw new Error('Backup profile image is invalid.');
+      }
+      confirmAction('Replace local data?', 'The selected backup will replace all current FocusFlow data.', 'Import backup', async () => {
+        try {
+          if (avatarMatch && typeof legacyAvatar === 'string') {
+            if (Platform.OS === 'web') {
+              profile!.avatarUri = legacyAvatar;
+            } else {
+              const extension = avatarMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : avatarMatch[1].toLowerCase();
+              const destination = `${FileSystem.documentDirectory}restored-avatar-${Date.now()}.${extension}`;
+              await FileSystem.writeAsStringAsync(destination, avatarMatch[2].replace(/\s/g, ''), {encoding: FileSystem.EncodingType.Base64});
+              profile!.avatarUri = destination;
+            }
+          }
+          setData(await importAppData(JSON.stringify(parsed)));
+          setLoadError(null);
+          notify('Backup restored', 'Your FocusFlow data has been restored.');
+        } catch (e) {
+          notify('Import failed', String(e));
+        }
+      });
+    } catch (e) {
+      notify('Import failed', String(e));
+    }
+  };
+
+  // Request photo permission and store a chosen image in app documents (native) or as a data URI (web).
+  const pickAvatar = async () => {
+    try {
+      if (Platform.OS !== 'web') {
+        const p = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!p.granted) {
+          notify('Permission needed', 'Allow photo access to choose a profile image.');
+          return;
+        }
+      }
+      const r = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+        base64: Platform.OS === 'web',
+      });
+      if (!r.canceled) {
+        const asset = r.assets[0];
+        if (Platform.OS === 'web') {
+          const dataUri = asset.base64 ? `data:${asset.mimeType || 'image/jpeg'};base64,${asset.base64}` : asset.uri;
+          update((d) => ({...d, profile: {...d.profile, avatarUri: dataUri}}));
+        } else {
+          const target = `${FileSystem.documentDirectory}avatar-${Date.now()}.jpg`;
+          await FileSystem.copyAsync({from: asset.uri, to: target});
+          update((d) => ({...d, profile: {...d.profile, avatarUri: target}}));
+        }
+      }
+    } catch (e) {
+      notify('Image selection failed', String(e));
+    }
+  };
+
+  // Confirm and reset all local data to the original sample data.
+  const reset = () =>
+    confirmAction(
+      'Reset FocusFlow?',
+      'This will replace all local tasks, schedules, events, goals, and profile data with the starter sample. Export a backup first if you may need the current data.',
+      'Reset local data',
+      async () => {
+        try {
+          await resetAppData();
+          setData(initialData);
+          setLoadError(null);
+        } catch (e) {
+          notify('Reset failed', String(e));
+        }
+      },
+    );
+
+  // Show a preparing placeholder while data is still loading.
+  if (!ready) return <View className="flex-1 w-full bg-[#F7F6F2]" style={{flex: 1, width: '100%', paddingTop: insets.top}}><Text className="m-[30px] text-[#1C1D1B]">FocusFlow is preparing your offline workspace…</Text></View>;
+  // Show an error screen when saved data cannot be read, with import or reset options.
+  if (loadError) return (
+    <View className="flex-1 w-full bg-[#F7F6F2]" style={{flex: 1, width: '100%', paddingTop: insets.top}}>
+      <ExpoStatusBar style="dark" />
+      <View className="mx-auto w-full max-w-5xl p-4 pb-[30px]">
+        <Text className="text-[23px] font-black text-[#1C1D1B]">Saved data needs attention</Text>
+        <Text className="mt-1 text-xs text-[#6B6D67]">The saved database could not be read. Its contents have been left untouched. Restore from a JSON backup or reset local data to continue.</Text>
+        <TouchableOpacity className="mt-3 self-start rounded-xl border border-[#E5E2DC] bg-[#EFECE6] p-2.5" onPress={importData}>
+          <Text className="font-extrabold text-[#1C1D1B]">Import backup JSON</Text>
+        </TouchableOpacity>
+        <TouchableOpacity className="my-3 items-center rounded-xl border border-[#EAC9C5] bg-[#F9EBE9] p-3" onPress={reset}>
+          <Text className="font-extrabold text-[#A8443A]">Reset local data…</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
+  return (
+    <View className="flex-1 w-full bg-[#F7F6F2]" style={{flex: 1, width: '100%', paddingTop: insets.top}}>
+      <ExpoStatusBar style="dark" />
+      <StatusBar barStyle="dark-content" />
+      <Header data={data} onPressProfile={() => changeTab('profile')} />
+      <ScrollView
+        ref={scrollRef}
+        className="flex-1 w-full min-h-0"
+        style={{flex: 1, width: '100%'}}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{padding: 16, paddingBottom: insets.bottom + 80}}>
+        <View className="mx-auto w-full max-w-5xl">
+        {tab === 'tasks' ? (
+          <TaskScreen
+            data={data}
+            filtered={filtered}
+            search={search}
+            filter={filter}
+            onSearch={setSearch}
+            onFilter={changeFilter}
+            onQuickAddTask={quickAddTask}
+            onOpenTask={(id) => open('task', id)}
+            onToggleTask={toggleTask}
+            onRemoveTask={(id) => remove('task', id)}
+            onClearCompleted={() => update((d) => ({...d, temporary: d.temporary.filter((x) => !x.completed)}))}
+          />
+        ) : tab === 'today' ? (
+          <TodayScreen
+            data={data}
+            clock={clock}
+            onOpenToday={(id, start, end) => open('today', id, start, end)}
+            onToggleToday={toggleToday}
+            onRemoveToday={(id) => remove('today', id)}
+          />
+        ) : tab === 'calendar' ? (
+          <CalendarScreen
+            data={data}
+            month={month}
+            selectedDate={selectedDate}
+            onPrevMonth={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
+            onNextMonth={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
+            onJumpToday={() => {
+              const now = new Date();
+              setMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+              setSelectedDate(dateToday());
+            }}
+            onSelectedDateChange={setSelectedDate}
+            onOpenCalendar={(id) => open('calendar', id)}
+            onRemoveCalendar={(id) => remove('calendar', id)}
+          />
+        ) : tab === 'goals' ? (
+          <GoalsScreen
+            data={data}
+            goalView={goalView}
+            linkedGoals={linkedGoals}
+            goalProgress={goalProgress}
+            highlightedGoalId={highlightedGoalId}
+            onGoalViewChange={changeGoalView}
+            onToggleBigGoal={() => update((d) => ({...d, bigGoal: {...d.bigGoal, completed: !d.bigGoal.completed}}))}
+            onOpenGoalLinks={openGoalLinks}
+            onEditBigGoal={() => {
+              setDraft({...fresh(), title: data.bigGoal.title, detail: data.bigGoal.desc, date: data.bigGoal.deadline || ''});
+              setEditId(null);
+              setModal('biggoal');
+            }}
+            onJumpToGoal={jumpToGoal}
+            onGoalsContainerLayout={(y) => {
+              goalsContainerY.current = y;
+            }}
+            onGoalCardLayout={(goalId, y) => {
+              goalCardY.current[goalId] = y;
+            }}
+            onOpenGoal={(id) => open('goal', id)}
+            onRemoveGoal={(id) => remove('goal', id)}
+            onToggleGoal={(id) =>
+              update((d) => ({
+                ...d,
+                smallGoals: d.smallGoals.map((x) => (x.id === id ? {...x, status: x.status === 'completed' ? 'in-progress' : 'completed'} : x)),
+              }))
+            }
+            onMoveGoal={moveGoal}
+            onToggleSub={toggleSub}
+            onEditSubtask={(goalId, subId) => {
+              const g = data.smallGoals.find((x) => x.id === goalId);
+              const st = g?.subtasks.find((x) => x.id === subId);
+              setSubGoal(goalId);
+              setEditId(subId);
+              setDraft({...fresh(), title: st ? st.text : ''});
+              setModal('subtask');
+            }}
+            onDeleteSubtask={(goalId, subId) =>
+              update((d) => ({
+                ...d,
+                smallGoals: d.smallGoals.map((z) => (z.id === goalId ? {...z, subtasks: z.subtasks.filter((q) => q.id !== subId)} : z)),
+              }))
+            }
+            onAddSubtask={(goalId) => {
+              setSubGoal(goalId);
+              setEditId(null);
+              setDraft(fresh());
+              setModal('subtask');
+            }}
+          />
+        ) : (
+          <ProfileScreen
+            data={data}
+            busy={busy}
+            onPickAvatar={pickAvatar}
+            onChangeName={(v) => update((d) => ({...d, profile: {...d.profile, name: v}}))}
+            onChangeBio={(v) => update((d) => ({...d, profile: {...d.profile, bio: v}}))}
+            onExport={exportData}
+            onImport={importData}
+            onReset={reset}
+          />
+        )}
+        </View>
+      </ScrollView>
+      <BottomNav
+        tab={tab}
+        pendingTasksCount={data.temporary.filter((t) => !t.completed).length}
+        pendingTodayCount={data.todayEvents.filter((e) => !e.completed).length}
+        hasActiveGoal={!data.bigGoal.completed}
+        onTabChange={changeTab}
+      />
+      <ItemModal
+        modal={modal}
+        editId={editId}
+        draft={draft}
+        data={data}
+        linkSelection={linkSelection}
+        onClose={() => setModal(null)}
+        onDraftChange={(updater) => setDraft(updater)}
+        onSubmit={submit}
+        onToggleLink={(id) =>
+          setLinkSelection((current) => (current.includes(id) ? current.filter((i) => i !== id) : [...current, id]))
+        }
+      />
+    </View>
+  );
 }
 
-export default function App(){return <SafeAreaProvider><FocusFlowApp/></SafeAreaProvider>;}
-
-const s=StyleSheet.create({safe:{flex:1,backgroundColor:C.bg},loading:{margin:30,color:C.ink},header:{paddingHorizontal:20,paddingVertical:12,backgroundColor:C.white,borderBottomWidth:1,borderColor:C.line,flexDirection:'row',justifyContent:'space-between',alignItems:'center'},brand:{fontSize:22,fontWeight:'900',color:C.brand},tagline:{fontSize:11,color:C.muted,marginTop:2},headerAvatar:{width:40,height:40,borderRadius:20},headerAvatarText:{width:40,height:40,borderRadius:20,backgroundColor:'#e0e7ff',color:C.brand,textAlign:'center',textAlignVertical:'center',fontWeight:'900',fontSize:18,overflow:'hidden',paddingTop:8},content:{padding:16,paddingBottom:30},heading:{fontSize:23,fontWeight:'900',color:C.ink},sub:{fontSize:12,color:C.muted,marginTop:3},rowBetween:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8},chips:{flexDirection:'row',gap:8,marginBottom:10},chip:{paddingVertical:8,paddingHorizontal:15,borderRadius:20,backgroundColor:'#e9edf5'},chipOn:{backgroundColor:C.brand},chipText:{color:C.muted,fontWeight:'700'},chipTextOn:{color:'#fff'},primaryBtn:{backgroundColor:C.brand,paddingVertical:12,paddingHorizontal:14,borderRadius:13,alignItems:'center',marginVertical:7},primaryText:{color:'#fff',fontWeight:'800'},secondaryBtn:{padding:10,borderRadius:10,backgroundColor:'#eef2ff',alignSelf:'flex-start',marginTop:12},secondaryText:{color:C.brand,fontWeight:'800'},dangerBtn:{backgroundColor:C.red,padding:13,borderRadius:12,alignItems:'center',marginVertical:12},card:{backgroundColor:C.white,borderRadius:16,padding:14,marginVertical:6,borderWidth:1,borderColor:C.line},row:{flexDirection:'row',alignItems:'center',gap:11},check:{width:25,height:25,borderRadius:8,borderWidth:1.5,borderColor:'#cbd5e1',alignItems:'center',justifyContent:'center'},checked:{backgroundColor:C.green,borderColor:C.green},itemTitle:{fontSize:14,fontWeight:'800',color:C.ink},meta:{fontSize:11,color:C.muted,marginTop:4},strike:{textDecorationLine:'line-through',color:'#94a3b8'},delete:{color:C.red,fontWeight:'700',fontSize:12,padding:7},edit:{color:C.brand,fontWeight:'700',fontSize:12,paddingVertical:7},empty:{textAlign:'center',color:C.muted,padding:25},tabBar:{flexDirection:'row',backgroundColor:'#fff',borderTopWidth:1,borderColor:C.line,paddingTop:8,paddingBottom:Platform.OS==='ios'?20:8},tab:{flex:1,alignItems:'center',gap:3},tabIcon:{fontSize:18,color:C.muted},tabLabel:{fontSize:10,color:C.muted},sectionTitle:{fontSize:16,fontWeight:'900',color:C.ink},eyebrow:{fontSize:10,fontWeight:'900',color:C.muted,marginBottom:5,marginTop:8},goalTitle:{fontSize:19,fontWeight:'900',color:C.ink,marginVertical:8},input:{borderWidth:1,borderColor:C.line,borderRadius:12,padding:12,marginVertical:6,color:C.ink,backgroundColor:'#fff'},grid:{flexDirection:'row',flexWrap:'wrap',marginTop:12},dayLabel:{width:'14.285%',textAlign:'center',color:C.muted,fontWeight:'800',paddingVertical:8},dayCell:{width:'14.285%',height:42,alignItems:'center',justifyContent:'center',borderRadius:10},daySelected:{backgroundColor:C.brand},todayCell:{borderWidth:1,borderColor:C.brand},dayText:{color:C.ink,fontWeight:'700'},dot:{width:4,height:4,borderRadius:2,backgroundColor:'#10b981',marginTop:2},nav:{fontSize:27,color:C.brand,paddingHorizontal:10},modalBackdrop:{flex:1,backgroundColor:'rgba(15,23,42,.45)',justifyContent:'flex-end'},modalCard:{backgroundColor:C.bg,borderTopLeftRadius:24,borderTopRightRadius:24,padding:20,paddingBottom:30},avatarWrap:{alignSelf:'center',marginVertical:8},avatarImage:{width:80,height:80,borderRadius:40},avatarLetter:{width:80,height:80,borderRadius:40,backgroundColor:'#e0e7ff',color:C.brand,fontSize:30,textAlign:'center',textAlignVertical:'center',fontWeight:'900'},subRow:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:4},progress:{height:6,backgroundColor:'#e2e8f0',borderRadius:3,marginTop:6,overflow:'hidden'},timeline:{marginVertical:8},timeRow:{flexDirection:'row',minHeight:64},timeLabel:{width:72,textAlign:'right',paddingTop:12,paddingRight:12,color:C.muted,fontSize:11,borderRightWidth:1,borderColor:C.line},timeSlot:{flex:1,minHeight:64,paddingHorizontal:8,borderBottomWidth:1,borderColor:C.line,justifyContent:'center'},timeEvent:{backgroundColor:'#eef2ff',borderLeftWidth:3,borderLeftColor:C.brand,borderRadius:9,padding:8,marginVertical:4},slotAdd:{height:18,alignItems:'flex-end',justifyContent:'center'},progressFill:{height:6,backgroundColor:C.green}});
+// Default export wrapping the app in a safe-area provider.
+export default function App() {
+  return <SafeAreaProvider style={{flex: 1, width: '100%'}}><FocusFlowApp /></SafeAreaProvider>;
+}

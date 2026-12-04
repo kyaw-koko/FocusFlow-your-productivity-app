@@ -10,10 +10,19 @@
 
 The `preview` profile in `eas.json` uses `android.buildType: apk` and internal distribution. The app identifier is `com.focusflow.offline`.
 
-The EAS CLI is available in the current environment, but it reports `Not logged in` / `An Expo user account is required to proceed`. The browser callback on port 50233 had no listener. A default-sandbox request to Expo's API could not connect; with network permission, DNS and HTTPS reachability succeeded (the test URL returned HTTP 404, as expected for the API root path). No Expo credentials were available here to complete login. Use device-code login from the user's terminal, then repeat the build command. Never share a password or Expo token in chat. The Expo local auth state currently has no authenticated user.
+If both login flows fail, create an Expo access token in your Expo account using [Expo's programmatic access instructions](https://docs.expo.dev/accounts/programmatic-access/) and use it in the current PowerShell session. Replace the placeholder locally and do not paste the token into chat or save it in project files:
+
+```powershell
+$env:EXPO_TOKEN = '<your Expo access token>'
+npx eas-cli@27.4.1 whoami
+npx eas-cli@27.4.1 build --platform android --profile preview
+Remove-Item Env:EXPO_TOKEN
+```
+
+The EAS CLI is available in the current environment, but it reports `Not logged in` / `An Expo user account is required to proceed`. The browser callback on port 50233 had no listener. A direct EAS device-login request to `https://api.expo.dev/v2/auth/device_authorization` failed; a credential-free GET to that endpoint timed out, although a basic HTTPS request to the API root succeeded. No Expo credentials were available to complete login. Retry device-code login from a terminal with Expo authentication API access, or use the session-only token method above. Never share a password or Expo token in chat. The Expo local auth state currently has no authenticated user. The project `.npmrc` selects the official npm registry and bypasses the stale local npm proxy for package installation.
 
 ## Local Android development build
 
 Install Android Studio and required SDK/build tools, then run `npx expo run:android`. This creates/runs a local native debug app; it is not a signed production APK. The current environment has Java 17 but no Android SDK/emulator or `adb` on PATH, so local device testing is not currently possible.
 
-The project includes a generated FocusFlow icon, Android adaptive foreground, and matching branded splash image. Review these assets against the original brand once the source becomes available.
+The project includes a generated FocusFlow icon, Android adaptive foreground, and branded splash image. The original HTML source is present; compare exact rendering on an Android device when one is available.
