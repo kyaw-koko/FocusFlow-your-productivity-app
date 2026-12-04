@@ -4,10 +4,16 @@ import {DatabaseSync} from 'node:sqlite';
 import {
   MAX_BACKUP_BYTES,
   createAppDataStore,
+  deleteScheduleOrTodayItem,
   exportAppData,
+  getConflictingScheduleIds,
   hasScheduleOverlap,
   normalizeAppData,
   sanitizeAvatarUri,
+  syncTodayAndSchedule,
+  toggleScheduleOrTodayItem,
+  upsertScheduleItem,
+  upsertTodayItem,
 } from '../src/infrastructure/appDataStore.ts';
 import {initialData} from '../src/domain/types.ts';
 
@@ -157,4 +163,160 @@ test('hasScheduleOverlap allows adjacent slots and self-edits while blocking ove
   assert.equal(hasScheduleOverlap(events,'09:30','10:30'),true);
   assert.equal(hasScheduleOverlap(events,'12:30','13:30'),true);
   assert.equal(hasScheduleOverlap(events,'09:00','10:00','e1'),false);
+});
+
+test('two-way Today <-> Schedule sync persists timed, unscheduled, toggles, edits, and deletes without duplicates',async()=>{
+  const {store}=createHarness();
+  let seq=1;
+  const nextId=()=>`gen-${seq++}`;
+  const today='2026-12-05';
+
+  const s0=syncTodayAndSchedule(await store.load(),today);
+
+  // 1. Today -> Schedule (timed routine defaulting to color 'none')
+  const s1=upsertTodayItem(
+    s0,
+    {title:'Sprint Planning',start:'09:00',end:'10:00',category:'work',notes:'Roadmap sync',date:today},
+    today,
+    nextId,
+  );
+  const todayTimed=s1.todayEvents.find(x=>x.title==='Sprint Planning');
+  const scheduleTimed=s1.longTermEvents.find(x=>x.title==='Sprint Planning');
+  assert.ok(todayTimed);
+  assert.ok(scheduleTimed);
+  assert.equal(todayTimed.syncId,scheduleTimed.syncId);
+  assert.notEqual(todayTimed.id,scheduleTimed.id);
+  assert.equal(todayTimed.color,'none');
+  assert.equal(scheduleTimed.color,'none');
+  assert.equal(scheduleTimed.date,today);
+  assert.equal(scheduleTimed.time,'09:00');
+  assert.equal(scheduleTimed.endTime,'10:00');
+
+  // 2. Today -> Schedule (unscheduled)
+  const s2=upsertTodayItem(
+    s1,
+    {title:'Buy Coffee Beans',start:'',end:'',category:'personal',notes:'Dark roast',date:today},
+    today,
+    nextId,
+  );
+  const unscheduledLong=s2.longTermEvents.find(x=>x.title==='Buy Coffee Beans');
+  assert.ok(unscheduledLong);
+  assert.equal(unscheduledLong.time,'');
+  assert.equal(unscheduledLong.endTime,'');
+
+  // 3. Schedule -> Today (color-coded event scheduled for a future date, then arrives on that date)
+  const s3=upsertScheduleItem(
+    s2,
+    {title:'Architecture Review',date:'2026-12-06',time:'14:00',endTime:'15:30',tag:'emerald',notes:'DB schema',color:'emerald'},
+    today,
+    nextId,
+  );
+  assert.equal(s3.todayEvents.some(x=>x.title==='Architecture Review'),false);
+  const nextDayState=syncTodayAndSchedule(s3,'2026-12-06');
+  const arrivedToday=nextDayState.todayEvents.find(x=>x.title==='Architecture Review');
+  assert.ok(arrivedToday);
+  assert.equal(arrivedToday.start,'14:00');
+  assert.equal(arrivedToday.end,'15:30');
+  assert.equal(arrivedToday.notes,'DB schema');
+  assert.equal(arrivedToday.color,'emerald');
+
+  // 4. Bidirectional toggle & edit (including promoting routine to important color) persists cleanly through SQLite
+  const s4=toggleScheduleOrTodayItem(s3,scheduleTimed.id);
+  assert.equal(s4.todayEvents.find(x=>x.id===todayTimed.id)?.completed,true);
+  assert.equal(s4.longTermEvents.find(x=>x.id===scheduleTimed.id)?.completed,true);
+
+  const s5=upsertScheduleItem(
+    s4,
+    {id:scheduleTimed.id,title:'Sprint Planning v2',date:today,time:'09:30',endTime:'10:30',tag:'rose',notes:'Updated notes',color:'rose'},
+    today,
+    nextId,
+  );
+  assert.equal(s5.todayEvents.filter(x=>x.syncId===todayTimed.syncId).length,1);
+  assert.equal(s5.longTermEvents.filter(x=>x.syncId===scheduleTimed.syncId).length,1);
+  assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.title,'Sprint Planning v2');
+  assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.start,'09:30');
+  assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.notes,'Updated notes');
+  assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.color,'rose');
+
+  await store.save(s5);
+  const loaded=syncTodayAndSchedule(await store.load(),today);
+  assert.equal(loaded.todayEvents.filter(x=>x.title==='Sprint Planning v2').length,1);
+  assert.equal(loaded.longTermEvents.filter(x=>x.title==='Sprint Planning v2').length,1);
+
+  // 5. Deleting either side removes both linked items
+  const afterDelete=deleteScheduleOrTodayItem(loaded,todayTimed.id);
+  assert.equal(afterDelete.todayEvents.some(x=>x.syncId===todayTimed.syncId),false);
+  assert.equal(afterDelete.longTermEvents.some(x=>x.syncId===scheduleTimed.syncId),false);
+});
+
+test('colorless routines do not conflict while overlapping color-coded important events flag conflicts and persist',async()=>{
+  const {store}=createHarness();
+  let seq=1;
+  const nextId=()=>`ov-${seq++}`;
+  const today='2026-12-05';
+
+  const s0=await store.load();
+  // Daily routine (color: 'none')
+  const s1=upsertTodayItem(
+    s0,
+    {title:'Breakfast Routine',start:'10:00',end:'11:00',category:'health',notes:'Daily habit',date:today,color:'none'},
+    today,
+    nextId,
+  );
+  // First color-coded important event at the exact same time as the routine -> NO conflict
+  assert.equal(hasScheduleOverlap(s1.todayEvents,'10:00','11:00',null,null,today,'indigo'),false);
+
+  const s2=upsertTodayItem(
+    s1,
+    {title:'Important Exam Prep',start:'10:00',end:'11:00',category:'study',notes:'',date:today,color:'indigo'},
+    today,
+    nextId,
+  );
+  // Adding a second routine during an important event -> NO conflict
+  assert.equal(hasScheduleOverlap(s2.todayEvents,'10:15','10:45',null,null,today,'none'),false);
+
+  // Adding a second color-coded important event overlapping the first -> flags soft warning, still saves cleanly
+  assert.equal(hasScheduleOverlap(s2.todayEvents,'10:30','11:30',null,null,today,'rose'),true);
+  const s3=upsertTodayItem(
+    s2,
+    {title:'Client Demo',start:'10:30',end:'11:30',category:'work',notes:'',date:today,color:'rose'},
+    today,
+    nextId,
+  );
+
+  const routine=s3.todayEvents.find(x=>x.title==='Breakfast Routine');
+  const importantA=s3.todayEvents.find(x=>x.title==='Important Exam Prep');
+  const importantB=s3.todayEvents.find(x=>x.title==='Client Demo');
+  assert.ok(routine&&importantA&&importantB);
+
+  const conflicts=getConflictingScheduleIds(s3.todayEvents);
+  assert.equal(conflicts.has(routine.id),false);
+  assert.equal(conflicts.has(importantA.id),true);
+  assert.equal(conflicts.has(importantB.id),true);
+
+  await store.save(s3);
+  const loaded=await store.load();
+  assert.equal(loaded.todayEvents.some(x=>x.title==='Breakfast Routine'),true);
+  assert.equal(loaded.todayEvents.some(x=>x.title==='Important Exam Prep'),true);
+  assert.equal(loaded.todayEvents.some(x=>x.title==='Client Demo'),true);
+});
+
+test('normalizeAppData validates optional event colors and preserves legacy backups without color',()=>{
+  const legacy=JSON.parse(JSON.stringify(initialData));
+  assert.equal(normalizeAppData(legacy).todayEvents[0].color,undefined);
+
+  const withValidColor=JSON.parse(JSON.stringify(initialData));
+  withValidColor.todayEvents[0].color='none';
+  withValidColor.longTermEvents[0].color='amber';
+  const normalized=normalizeAppData(withValidColor);
+  assert.equal(normalized.todayEvents[0].color,'none');
+  assert.equal(normalized.longTermEvents[0].color,'amber');
+
+  const withInvalidColor=JSON.parse(JSON.stringify(initialData));
+  withInvalidColor.todayEvents[0].color='neon-pink';
+  assert.throws(()=>normalizeAppData(withInvalidColor),/invalid schedules/);
+
+  const withInvalidLongColor=JSON.parse(JSON.stringify(initialData));
+  withInvalidLongColor.longTermEvents[0].color='violet';
+  assert.throws(()=>normalizeAppData(withInvalidLongColor),/invalid calendar events/);
 });

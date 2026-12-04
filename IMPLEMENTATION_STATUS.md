@@ -1,11 +1,15 @@
 # FocusFlow implementation status
 
-Updated: 2026-12-04
+Updated: 2026-12-05
 
-## Status: PARTIAL — HTML parity UI/features completed; EAS auth & Android device verification pending
+## Status: PARTIAL — Brand assets, Today-Schedule sync, and overlap support complete; EAS auth & Android device verification pending
 
 ## Completed
 
+- Regenerated `assets/icon.png`, `assets/adaptive-icon.png`, and `assets/splash.png` (1024x1024) matching the `FocusFlowLogo` bullseye-with-arrow design (`#242824` charcoal, `#F7F6F2` warm stone, `#C7D8CB` / `#6F9679` sage), installed `expo-splash-screen@~31.0.13`, and updated `app.json` (`icon`, `splash`, `expo-splash-screen` plugin, and `android.adaptiveIcon`). Confirmed no `android/` directory exists (managed Expo config).
+- Implemented the Colorless "Daily Routine" (`color: 'none'`) vs. Color-Coded "Important Event" (`indigo` | `emerald` | `amber` | `rose`) classification across `types.ts`, `appDataStore.ts`, `ItemModal.tsx`, `TodayScreen.tsx`, and `CalendarScreen.tsx` (ghost dashed styling on Schedule and clean checklist styling on Today for routines; solid color-coded cards for important events; conflict warnings/badges triggered only when two or more color-coded events overlap).
+- Implemented bidirectional synchronization between `Today` (`todayEvents`) and `Schedule` (`longTermEvents`) in `src/infrastructure/appDataStore.ts` (`syncTodayAndSchedule`, `upsertTodayItem`, `upsertScheduleItem`, `toggleScheduleOrTodayItem`, `deleteScheduleOrTodayItem`), persisted in SQLite/`localStorage` without duplicate entries or ID collisions.
+- Updated `TodayScreen.tsx`, `CalendarScreen.tsx`, `ItemModal.tsx`, and `App.tsx` to support optional/unscheduled items (`Unscheduled Tasks` section), time range badges, bidirectional edit/toggle/delete, non-blocking soft overlap warnings in `ItemModal.tsx`, and vertical chronological stacking with `Conflict` badge and amber accent borders on overlapping color-coded cards.
 - Updated `Header.tsx` with the `FocusFlowLogo` bullseye-with-arrow SVG, `Your Productivity App` subtitle, and responsive avatar trigger (avatar-only on mobile `< 640px`, avatar + name/bio chip on `>= 640px`).
   - Updated `BottomNav.tsx` with `Temporary`, `Today`, `Schedule`, `Goal`, and `Profile` labels, Lucide vector icons, live pending task/schedule count badges, and active-goal indicator dot.
   - Added quick task creation bar (priority `low` / `normal` / `urgent`, defaulting `normal`), live-count filter pills (`All`, `Active`, `Completed`), search, and `Clear completed` in `TaskScreen.tsx`.
@@ -48,10 +52,8 @@ Updated: 2026-12-04
 ## Latest verification
 
 - `npm.cmd run typecheck` (`tsc --noEmit`): passed (exit code 0).
-- `npm.cmd test`: 9 passed, 0 failed (`tests/appDataStore.test.mjs`).
-- `npx.cmd expo export --platform web`: passed; Metro bundled 2628 modules, 18.8 kB CSS, and 3.12 MB JS (temporary export folder removed).
-- `npx.cmd expo export --platform android`: passed; Metro bundled 3301 modules into a 6.13 MB Hermes Android bundle (temporary export folder removed).
-- GitHub cleanup: removed stray ZIP archives (`06780cea-...zip`, `7084a6c6-...zip`, `FocusFlow-source.zip`), removed `.expo/` and `.expo-export/` directories, expanded `.gitignore`, and untracked `node_modules/` from Git's index while keeping local `node_modules/` intact.
+- `npm.cmd test`: 12 passed, 0 failed (`tests/appDataStore.test.mjs`).
+- `npx.cmd expo config --type public`: passed; verified updated icon, adaptive icon, splash screen, and `expo-splash-screen` plugin configuration.
 
 ## Exact next action
 

@@ -1,6 +1,8 @@
 // Shared type definitions extracted from App.tsx so every screen and modal
 // component can reference a single source of truth for Tab, Kind and Draft.
 
+import type {EventColor} from '../domain/types';
+
 // Navigation tab identifiers.
 export type Tab = 'tasks' | 'today' | 'calendar' | 'goals' | 'profile';
 
@@ -23,5 +25,6 @@ export type Draft = {
   priority: string;
   category: string;
   tag: string;
+  color: EventColor;
   status: 'todo' | 'in-progress' | 'completed';
 };

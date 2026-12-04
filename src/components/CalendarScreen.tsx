@@ -1,7 +1,13 @@
 import React, {useMemo} from 'react';
 import {Text, TouchableOpacity, View} from 'react-native';
-import {ChevronLeft, ChevronRight, Plus, Trash2} from 'lucide-react-native';
-import type {AppData} from '../domain/types';
+import {AlertTriangle, Check, ChevronLeft, ChevronRight, Plus, Trash2} from 'lucide-react-native';
+import type {AppData, EventColor, LongEvent} from '../domain/types';
+import {
+  defaultEndTime,
+  getConflictingScheduleIds,
+  isImportantEventColor,
+  resolveEventColor,
+} from '../infrastructure/appDataStore';
 import {dateToday} from './utils';
 
 // Calendar screen: month navigation, Today jump, day grid with colored tag markers, and selected date events.
@@ -14,43 +20,44 @@ type Props = {
   onJumpToday: () => void;
   onSelectedDateChange: (date: string) => void;
   onOpenCalendar: (id?: string) => void;
+  onToggleCalendar: (id: string) => void;
   onRemoveCalendar: (id: string) => void;
 };
 
-const tagStyles = (tag: string) => {
-  if (tag === 'emerald') {
+const importantEventStyles = (color: EventColor) => {
+  if (color === 'emerald') {
     return {
-      border: 'border-l-[#4A6B53]',
-      pill: 'bg-[#E9F0EA] border-[#C7D8CB]',
-      pillText: 'text-[#4A6B53]',
-      dot: 'bg-[#4A6B53]',
+      card: 'border-[#B9D5C6] border-l-[#3D6B52] bg-[#E7F1EC]',
+      pill: 'bg-[#D6EADF] border-[#B9D5C6]',
+      pillText: 'text-[#3D6B52]',
+      dot: 'bg-[#3D6B52]',
       label: 'Growth',
     };
   }
-  if (tag === 'amber') {
+  if (color === 'amber') {
     return {
-      border: 'border-l-[#8C6D3F]',
-      pill: 'bg-[#F5EFE3] border-[#E4D7BE]',
-      pillText: 'text-[#8C6D3F]',
-      dot: 'bg-[#8C6D3F]',
+      card: 'border-[#E8CFA3] border-l-[#9A6B2F] bg-[#FBF2E3]',
+      pill: 'bg-[#F5E4C6] border-[#E8CFA3]',
+      pillText: 'text-[#9A6B2F]',
+      dot: 'bg-[#9A6B2F]',
       label: 'Review',
     };
   }
-  if (tag === 'rose') {
+  if (color === 'rose') {
     return {
-      border: 'border-l-[#A8443A]',
-      pill: 'bg-[#F9EBE9] border-[#EAC9C5]',
+      card: 'border-[#E8BFBC] border-l-[#A8443A] bg-[#FAECEB]',
+      pill: 'bg-[#F5DBD9] border-[#E8BFBC]',
       pillText: 'text-[#A8443A]',
       dot: 'bg-[#A8443A]',
       label: 'Deadline',
     };
   }
   return {
-    border: 'border-l-[#242824]',
-    pill: 'bg-[#ECEFE8] border-[#CFD6C9]',
-    pillText: 'text-[#596654]',
-    dot: 'bg-[#242824]',
-    label: 'Milestone',
+    card: 'border-[#B8C4DF] border-l-[#3B4C73] bg-[#EEF1F7]',
+    pill: 'bg-[#DFE6F4] border-[#B8C4DF]',
+    pillText: 'text-[#3B4C73]',
+    dot: 'bg-[#3B4C73]',
+    label: 'Important',
   };
 };
 
@@ -63,6 +70,7 @@ export function CalendarScreen({
   onJumpToday,
   onSelectedDateChange,
   onOpenCalendar,
+  onToggleCalendar,
   onRemoveCalendar,
 }: Props) {
   const monthDays = useMemo(() => {
@@ -71,11 +79,100 @@ export function CalendarScreen({
     return [...Array(offset).fill(0), ...Array.from({length: count}, (_, i) => i + 1)];
   }, [month]);
 
-  const dayEvents = data.longTermEvents
-    .filter((x) => x.date === selectedDate)
-    .sort((a, b) => a.time.localeCompare(b.time));
+  const dayEvents = data.longTermEvents.filter((x) => x.date === selectedDate);
+  const unscheduledDayEvents = dayEvents.filter((x) => !x.time);
+  const timedDayEvents = dayEvents
+    .filter((x) => !!x.time)
+    .sort((a, b) => a.time.localeCompare(b.time) || (a.endTime || '').localeCompare(b.endTime || ''));
+
+  const dayConflictIds = getConflictingScheduleIds(
+    timedDayEvents.map((e) => ({
+      id: e.id,
+      start: e.time,
+      end: e.endTime && e.endTime > e.time ? e.endTime : defaultEndTime(e.time),
+      date: e.date,
+      syncId: e.syncId,
+      color: resolveEventColor(e.color, e.tag),
+    })),
+  );
 
   const todayStr = dateToday();
+
+  const renderScheduleCard = (e: LongEvent) => {
+    const resolvedColor = resolveEventColor(e.color, e.tag);
+    const isImportant = isImportantEventColor(resolvedColor);
+    const es = isImportant ? importantEventStyles(resolvedColor) : null;
+    const completed = Boolean(e.completed);
+    const hasConflict = isImportant && dayConflictIds.has(e.id);
+    const timeLabel = !e.time
+      ? 'Unscheduled'
+      : e.endTime && e.endTime > e.time
+        ? `${e.time} - ${e.endTime}`
+        : e.time;
+    return (
+      <View
+        key={e.id}
+        className={`mb-2.5 rounded-2xl p-4 ${
+          es
+            ? `border border-l-4 shadow-sm ${es.card}`
+            : 'border border-dashed border-[#D3CFC7] bg-transparent'
+        } ${hasConflict ? 'border-[#C89B54] border-l-[#C89B54]' : ''} ${completed ? 'opacity-60' : ''}`}>
+        <View className="flex-row items-center gap-3">
+          <TouchableOpacity
+            accessibilityRole="checkbox"
+            accessibilityState={{checked: completed}}
+            className={`h-6 w-6 items-center justify-center rounded-lg border ${
+              completed ? 'border-[#4A6B53] bg-[#4A6B53]' : 'border-[#D3CFC7] bg-white'
+            }`}
+            onPress={() => onToggleCalendar(e.id)}>
+            {completed && <Check size={14} strokeWidth={2.5} color="#FFFFFF" />}
+          </TouchableOpacity>
+          <TouchableOpacity className="min-w-0 flex-1" onPress={() => onOpenCalendar(e.id)}>
+            <View className="flex-row items-center gap-2">
+              <Text
+                numberOfLines={2}
+                className={`flex-1 text-sm leading-6 ${
+                  es ? 'font-sans-extrabold text-[#1C1D1B]' : 'font-sans-semibold text-[#6B6D67]'
+                } ${completed ? 'line-through' : ''}`}>
+                {e.title}
+              </Text>
+              {hasConflict && (
+                <View className="flex-row items-center gap-1 rounded-full border border-[#E4D7BE] bg-[#F5EFE3] px-2 py-0.5">
+                  <AlertTriangle size={10} strokeWidth={2.3} color="#8C6D3F" />
+                  <Text className="font-sans-bold text-[10px] text-[#8C6D3F]">Conflict</Text>
+                </View>
+              )}
+            </View>
+            <View className="mt-1.5 flex-row flex-wrap items-center gap-2">
+              <View className={`rounded-md px-2 py-0.5 ${es ? 'bg-white/85' : 'bg-[#EFECE6]/70'}`}>
+                <Text
+                  style={{fontVariant: ['tabular-nums']}}
+                  className={`font-sans-semibold tabular-nums text-xs ${es ? 'text-[#1C1D1B]' : 'text-[#6B6D67]'}`}>
+                  {timeLabel}
+                </Text>
+              </View>
+              {es ? (
+                <View className={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 ${es.pill}`}>
+                  <View className={`h-1.5 w-1.5 rounded-full ${es.dot}`} />
+                  <Text className={`font-sans-bold text-[10px] uppercase ${es.pillText}`}>
+                    {resolvedColor} · {es.label}
+                  </Text>
+                </View>
+              ) : (
+                <View className="rounded-full border border-[#D3CFC7] px-2 py-0.5">
+                  <Text className="font-sans-medium text-[10px] uppercase text-[#6B6D67]">Routine</Text>
+                </View>
+              )}
+            </View>
+            {!!e.notes && <Text className="font-sans mt-1.5 text-xs leading-5 text-[#6B6D67]">{e.notes}</Text>}
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => onRemoveCalendar(e.id)} className="rounded-lg p-2">
+            <Trash2 size={16} strokeWidth={1.9} color="#A8443A" />
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
 
   return (
     <>
@@ -141,12 +238,18 @@ export function CalendarScreen({
                 </Text>
                 {eventsOnDay.length > 0 && (
                   <View className="mt-1 flex-row gap-0.5">
-                    {eventsOnDay.slice(0, 3).map((ev) => (
-                      <View
-                        key={ev.id}
-                        className={`h-1.5 w-1.5 rounded-full ${isSelected ? 'bg-white' : tagStyles(ev.tag).dot}`}
-                      />
-                    ))}
+                    {eventsOnDay.slice(0, 3).map((ev) => {
+                      const c = resolveEventColor(ev.color, ev.tag);
+                      const dotClass = isImportantEventColor(c)
+                        ? importantEventStyles(c).dot
+                        : 'bg-[#C5C1B9]';
+                      return (
+                        <View
+                          key={ev.id}
+                          className={`h-1.5 w-1.5 rounded-full ${isSelected ? 'bg-white' : dotClass}`}
+                        />
+                      );
+                    })}
                   </View>
                 )}
               </TouchableOpacity>
@@ -172,32 +275,32 @@ export function CalendarScreen({
         </TouchableOpacity>
       </View>
 
-      {dayEvents.map((e) => {
-        const ts = tagStyles(e.tag);
-        return (
-          <View key={e.id} className={`mb-2.5 rounded-2xl border border-[#E5E2DC] border-l-4 bg-white p-4 shadow-sm ${ts.border}`}>
-            <View className="flex-row items-center gap-3">
-              <TouchableOpacity className="min-w-0 flex-1" onPress={() => onOpenCalendar(e.id)}>
-                <Text className="font-sans-extrabold text-sm leading-6 text-[#1C1D1B]">{e.title}</Text>
-                <View className="mt-1.5 flex-row flex-wrap items-center gap-2">
-                  <Text style={{fontVariant: ['tabular-nums']}} className="font-sans-semibold tabular-nums text-xs text-[#6B6D67]">
-                    {e.time}
-                  </Text>
-                  <View className={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 ${ts.pill}`}>
-                    <View className={`h-1.5 w-1.5 rounded-full ${ts.dot}`} />
-                    <Text className={`font-sans-bold text-[10px] uppercase ${ts.pillText}`}>
-                      {e.tag} · {ts.label}
-                    </Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => onRemoveCalendar(e.id)} className="rounded-lg p-2">
-                <Trash2 size={16} strokeWidth={1.9} color="#A8443A" />
-              </TouchableOpacity>
+      {unscheduledDayEvents.length > 0 && (
+        <View className="mb-3">
+          <View className="mb-2 flex-row items-center justify-between px-1">
+            <Text className="font-sans-extrabold text-xs uppercase tracking-wider text-[#6B6D67]">
+              Unscheduled Tasks
+            </Text>
+            <View className="rounded-full bg-[#EFECE6] px-2 py-0.5">
+              <Text style={{fontVariant: ['tabular-nums']}} className="font-sans-bold tabular-nums text-[10px] text-[#1C1D1B]">
+                {unscheduledDayEvents.length}
+              </Text>
             </View>
           </View>
-        );
-      })}
+          {unscheduledDayEvents.map((e) => renderScheduleCard(e))}
+        </View>
+      )}
+
+      {timedDayEvents.length > 0 && (
+        <View>
+          {unscheduledDayEvents.length > 0 && (
+            <Text className="font-sans-extrabold mb-2 px-1 text-xs uppercase tracking-wider text-[#6B6D67]">
+              Scheduled Timeline
+            </Text>
+          )}
+          {timedDayEvents.map((e) => renderScheduleCard(e))}
+        </View>
+      )}
       {!dayEvents.length && (
         <View className="rounded-2xl border border-dashed border-[#E5E2DC] bg-white py-8">
           <Text className="font-sans-medium text-center text-sm text-[#6B6D67]">No events for this date</Text>

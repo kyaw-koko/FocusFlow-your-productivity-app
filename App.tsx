@@ -29,8 +29,20 @@ import {
 import {AppData, LongEvent, Priority, SmallGoal, Task, TodayEvent, initialData} from './src/domain/types';
 // Import SQLite-backed persistence functions (load, save, import, reset).
 import {loadAppData, saveAppData, resetAppData, importAppData} from './src/infrastructure/database';
-// Import the JSON export and validation helpers.
-import {MAX_BACKUP_BYTES, exportAppData, hasScheduleOverlap, parseBackupJson} from './src/infrastructure/appDataStore';
+// Import the JSON export, validation, and Today-Schedule synchronization helpers.
+import {
+  MAX_BACKUP_BYTES,
+  defaultEndTime,
+  deleteScheduleOrTodayItem,
+  exportAppData,
+  isValidTimeStr,
+  parseBackupJson,
+  resolveEventColor,
+  syncTodayAndSchedule,
+  toggleScheduleOrTodayItem,
+  upsertScheduleItem,
+  upsertTodayItem,
+} from './src/infrastructure/appDataStore';
 // Import shared types (Tab, Kind, Draft) and helpers (dateToday, fresh, uid, validDate, notify, confirmAction).
 import type {Draft, Kind, Tab} from './src/components/types';
 import {confirmAction, dateToday, fresh, notify, uid, validDate} from './src/components/utils';
@@ -83,7 +95,7 @@ function FocusFlowApp() {
   useEffect(() => {
     loadAppData()
       .then((loaded) => {
-        setData(loaded);
+        setData(syncTodayAndSchedule(loaded, dateToday()));
         const savedFilter = loaded.settings.tempFilter;
         if (savedFilter === 'pending' || savedFilter === 'active') setFilter('pending');
         else if (savedFilter === 'completed') setFilter('completed');
@@ -169,20 +181,40 @@ function FocusFlowApp() {
       }
       if (kind === 'today' && o) {
         const x = o as TodayEvent;
-        setDraft({...fresh(), title: x.title, detail: x.notes, start: x.start, end: x.end, category: x.category});
+        setDraft({
+          ...fresh(),
+          title: x.title,
+          detail: x.notes,
+          date: x.date || dateToday(),
+          start: x.start,
+          end: x.end,
+          category: x.category,
+          color: x.color ?? 'none',
+        });
       }
       if (kind === 'calendar' && o) {
         const x = o as LongEvent;
-        setDraft({...fresh(), title: x.title, date: x.date, start: x.time, tag: x.tag});
+        setDraft({
+          ...fresh(),
+          title: x.title,
+          detail: x.notes || '',
+          date: x.date,
+          start: x.time,
+          end: x.endTime || (x.time ? defaultEndTime(x.time) : ''),
+          tag: x.tag,
+          color: resolveEventColor(x.color, x.tag),
+        });
       }
       if (kind === 'goal' && o) {
         const x = o as SmallGoal;
         setDraft({...fresh(), title: x.title, detail: x.desc, date: x.targetDate, status: x.status});
       }
     } else if (kind === 'calendar') {
-      setDraft((x) => ({...x, date: selectedDate}));
+      setDraft((x) => ({...x, date: selectedDate, start: '09:00', end: '10:00'}));
     } else if (kind === 'today' && start) {
-      setDraft((x) => ({...x, start, end: end ?? x.end}));
+      setDraft((x) => ({...x, date: dateToday(), start, end: end ?? x.end}));
+    } else if (kind === 'today') {
+      setDraft((x) => ({...x, date: dateToday()}));
     }
     setModal(kind);
   };
@@ -214,14 +246,27 @@ function FocusFlowApp() {
       return;
     }
     if (modal === 'today') {
-      const valid = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
-      if (!valid(draft.start) || !valid(draft.end) || draft.start >= draft.end) {
-        notify('Invalid time', 'Use 24-hour HH:MM times and make the end after the start.');
+      const start = draft.start.trim();
+      const end = draft.end.trim();
+      const unscheduled = start === '' && end === '';
+      if (!unscheduled && (!isValidTimeStr(start) || !isValidTimeStr(end) || start >= end)) {
+        notify('Invalid time', 'Use 24-hour HH:MM times with end after start, or switch to Unscheduled.');
         return;
       }
-      if (hasScheduleOverlap(data.todayEvents, draft.start, draft.end, editId)) {
-        notify('Overlapping schedule', 'This time overlaps another schedule item.');
-        return;
+    }
+    if (modal === 'calendar') {
+      const start = draft.start.trim();
+      const end = draft.end.trim();
+      const unscheduled = start === '' && end === '';
+      if (!unscheduled) {
+        if (!isValidTimeStr(start)) {
+          notify('Invalid time', 'Use 24-hour HH:MM format for start time, or switch to Unscheduled.');
+          return;
+        }
+        if (end !== '' && (!isValidTimeStr(end) || start >= end)) {
+          notify('Invalid end time', 'Use 24-hour HH:MM format and make the end after the start.');
+          return;
+        }
       }
     }
     if (modal === 'task')
@@ -235,22 +280,48 @@ function FocusFlowApp() {
             )
           : [{id: uid(), text: title, date: draft.date, priority: draft.priority as Task['priority'], category: draft.category, completed: false}, ...d.temporary],
       }));
-    if (modal === 'today')
-      update((d) => ({
-        ...d,
-        todayEvents: editId
-          ? d.todayEvents.map((x) =>
-              x.id === editId ? {...x, title, start: draft.start, end: draft.end, category: draft.category, notes: draft.detail} : x
-            )
-          : [...d.todayEvents, {id: uid(), title, start: draft.start, end: draft.end, category: draft.category, notes: draft.detail, completed: false}],
-      }));
-    if (modal === 'calendar')
-      update((d) => ({
-        ...d,
-        longTermEvents: editId
-          ? d.longTermEvents.map((x) => (x.id === editId ? {...x, title, date: draft.date, time: draft.start, tag: draft.tag} : x))
-          : [...d.longTermEvents, {id: uid(), title, date: draft.date, time: draft.start, tag: draft.tag}],
-      }));
+    if (modal === 'today') {
+      const start = draft.start.trim();
+      const end = draft.end.trim();
+      update((d) =>
+        upsertTodayItem(
+          d,
+          {
+            id: editId,
+            title,
+            start,
+            end,
+            category: draft.category,
+            notes: draft.detail,
+            date: draft.date || dateToday(),
+            color: draft.color,
+          },
+          dateToday(),
+          uid,
+        ),
+      );
+    }
+    if (modal === 'calendar') {
+      const start = draft.start.trim();
+      const end = draft.end.trim();
+      update((d) =>
+        upsertScheduleItem(
+          d,
+          {
+            id: editId,
+            title,
+            date: draft.date,
+            time: start,
+            endTime: end,
+            tag: draft.tag,
+            notes: draft.detail,
+            color: draft.color,
+          },
+          dateToday(),
+          uid,
+        ),
+      );
+    }
     if (modal === 'goal')
       update((d) => {
         if (editId) return {...d, smallGoals: d.smallGoals.map((x) => (x.id === editId ? {...x, title, desc: draft.detail, targetDate: draft.date, status: draft.status} : x))};
@@ -280,11 +351,9 @@ function FocusFlowApp() {
       update((d) =>
         kind === 'task'
           ? {...d, temporary: d.temporary.filter((x) => x.id !== id)}
-          : kind === 'today'
-            ? {...d, todayEvents: d.todayEvents.filter((x) => x.id !== id)}
-            : kind === 'calendar'
-              ? {...d, longTermEvents: d.longTermEvents.filter((x) => x.id !== id)}
-              : {
+          : kind === 'today' || kind === 'calendar'
+            ? deleteScheduleOrTodayItem(d, id)
+            : {
                   ...d,
                   smallGoals: d.smallGoals.filter((x) => x.id !== id),
                   bigGoal: {...d.bigGoal, linkedGoalIds: d.bigGoal.linkedGoalIds.filter((x) => x !== id)},
@@ -324,8 +393,11 @@ function FocusFlowApp() {
   // Toggle completion of a task.
   const toggleTask = (id: string) => update((d) => ({...d, temporary: d.temporary.map((x) => (x.id === id ? {...x, completed: !x.completed} : x))}));
 
-  // Toggle completion of a today schedule event.
-  const toggleToday = (id: string) => update((d) => ({...d, todayEvents: d.todayEvents.map((x) => (x.id === id ? {...x, completed: !x.completed} : x))}));
+  // Toggle completion of a today schedule event or synced schedule item.
+  const toggleToday = (id: string) => update((d) => toggleScheduleOrTodayItem(d, id));
+
+  // Toggle completion of a calendar/schedule event or synced today item.
+  const toggleCalendar = (id: string) => update((d) => toggleScheduleOrTodayItem(d, id));
 
   // Toggle completion of a subtask within a small goal.
   const toggleSub = (goalId: string, id: string) =>
@@ -415,7 +487,8 @@ function FocusFlowApp() {
               profile!.avatarUri = destination;
             }
           }
-          setData(await importAppData(JSON.stringify(parsed)));
+          const imported = await importAppData(JSON.stringify(parsed));
+          setData(syncTodayAndSchedule(imported, dateToday()));
           setLoadError(null);
           notify('Backup restored', 'Your FocusFlow data has been restored.');
         } catch (e) {
@@ -469,7 +542,7 @@ function FocusFlowApp() {
       async () => {
         try {
           await resetAppData();
-          setData(initialData);
+          setData(syncTodayAndSchedule(initialData, dateToday()));
           setLoadError(null);
         } catch (e) {
           notify('Reset failed', String(e));
@@ -544,6 +617,7 @@ function FocusFlowApp() {
             }}
             onSelectedDateChange={setSelectedDate}
             onOpenCalendar={(id) => open('calendar', id)}
+            onToggleCalendar={toggleCalendar}
             onRemoveCalendar={(id) => remove('calendar', id)}
           />
         ) : tab === 'goals' ? (

@@ -1,14 +1,13 @@
 # Test report
 
-Updated: 2026-12-04
+Updated: 2026-12-05
 
 ## Passed
 
-- `npm.cmd run typecheck` — passed (`tsc --noEmit`, exit code 0) after security hardening and GitHub cleanup.
-- `npm.cmd test` — 9 passed, 0 failed (`tests/appDataStore.test.mjs` covering initialization/seed behavior, CRUD/persistence, JSON export/import and validation, reset, preservation of corrupted saved state, 5 MB oversized backup rejection, `sanitizeAvatarUri`, strict `normalizeAppData` validation, and `hasScheduleOverlap`).
-- `npx.cmd expo export --platform web` — passed with NativeWind; Metro bundled 2628 modules, 18.8 kB CSS bundle, and 3.12 MB JS bundle (temporary export folder removed afterward).
-- `npx.cmd expo export --platform android` — passed with NativeWind; Metro bundled 3301 modules into a 6.13 MB Hermes bundle (temporary export folder removed afterward).
-- Earlier baseline checks (from 2026-11-06): `npx.cmd expo config --type public` and `npx.cmd --yes expo-doctor` (18/18 checks) passed.
+- `npm.cmd run typecheck` — passed (`tsc --noEmit`, exit code 0) with `dist/`, `web-build/`, and `.expo/` excluded in `tsconfig.json`.
+- `npm.cmd test` — 12 passed, 0 failed (`tests/appDataStore.test.mjs` covering SQLite initialization, CRUD/persistence, JSON export/import and validation, reset, malformed state preservation, 5 MB oversized backup rejection, `sanitizeAvatarUri`, strict `normalizeAppData` validation including optional `color`, `hasScheduleOverlap`, two-way Today <-> Schedule sync without duplicates, and routine vs. color-coded important event conflict rules).
+- `npx.cmd expo config --type public` — passed; confirmed updated `icon`, `splash`, `expo-splash-screen` plugin (`~31.0.13`), and `android.adaptiveIcon`.
+- Earlier baseline checks: `npx.cmd --yes expo-doctor` (18/18 checks) passed.
 
 ## Blocked or not run
 

@@ -58,5 +58,6 @@ export const fresh = (): Draft => ({
   priority: 'normal',
   category: 'work',
   tag: 'indigo',
+  color: 'none',
   status: 'todo',
 });

@@ -1,8 +1,16 @@
 import React from 'react';
 import {KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
-import {Check, X} from 'lucide-react-native';
-import type {AppData} from '../domain/types';
+import {AlertTriangle, Check, X} from 'lucide-react-native';
+import type {AppData, EventColor} from '../domain/types';
+import {
+  defaultEndTime,
+  hasScheduleOverlap,
+  isImportantEventColor,
+  isValidTimeStr,
+  resolveEventColor,
+} from '../infrastructure/appDataStore';
 import type {Draft, Kind} from './types';
+import {dateToday} from './utils';
 
 // Add/edit modal form fields rendered centered in the viewport based on the active modal kind.
 type Props = {
@@ -16,6 +24,65 @@ type Props = {
   onSubmit: () => void;
   onToggleLink: (id: string) => void;
 };
+
+const COLOR_OPTIONS: {value: EventColor; label: string; dot: string}[] = [
+  {value: 'none', label: 'None (Routine)', dot: 'bg-[#D3CFC7]'},
+  {value: 'indigo', label: 'Indigo', dot: 'bg-[#3B4C73]'},
+  {value: 'emerald', label: 'Emerald', dot: 'bg-[#3D6B52]'},
+  {value: 'amber', label: 'Amber', dot: 'bg-[#9A6B2F]'},
+  {value: 'rose', label: 'Rose', dot: 'bg-[#A8443A]'},
+];
+
+function checkDraftOverlap(
+  modal: Kind | null,
+  editId: string | null,
+  draft: Draft,
+  data: AppData,
+  todayStr: string,
+): boolean {
+  if (modal !== 'today' && modal !== 'calendar') return false;
+  if (!isImportantEventColor(draft.color)) return false;
+  const start = draft.start.trim();
+  const rawEnd = draft.end.trim();
+  if (start === '' && rawEnd === '') return false;
+  if (!isValidTimeStr(start)) return false;
+  const end = modal === 'calendar' && rawEnd === '' ? defaultEndTime(start) : rawEnd;
+  if (!isValidTimeStr(end) || start >= end) return false;
+
+  if (modal === 'today') {
+    const editingItem = editId ? data.todayEvents.find((x) => x.id === editId) : undefined;
+    return hasScheduleOverlap(
+      data.todayEvents.map((x) => ({...x, color: x.color ?? 'none'})),
+      start,
+      end,
+      editId,
+      editingItem?.syncId ?? null,
+      todayStr,
+      draft.color,
+    );
+  }
+
+  const editingItem = editId ? data.longTermEvents.find((x) => x.id === editId) : undefined;
+  const dateEvents = data.longTermEvents
+    .filter((x) => x.date === draft.date && !!x.time)
+    .map((x) => ({
+      id: x.id,
+      start: x.time,
+      end: x.endTime && x.endTime > x.time ? x.endTime : defaultEndTime(x.time),
+      date: x.date,
+      syncId: x.syncId,
+      color: resolveEventColor(x.color, x.tag),
+    }));
+  return hasScheduleOverlap(
+    dateEvents,
+    start,
+    end,
+    editId,
+    editingItem?.syncId ?? null,
+    draft.date,
+    draft.color,
+  );
+}
 
 export function ItemModal({
   modal,
@@ -43,6 +110,10 @@ export function ItemModal({
               : modal === 'links'
                 ? 'Link Small Goals'
                 : 'Main Goal';
+
+  const isScheduleKind = modal === 'today' || modal === 'calendar';
+  const isUnscheduled = isScheduleKind && draft.start.trim() === '' && draft.end.trim() === '';
+  const hasOverlap = checkDraftOverlap(modal, editId, draft, data, dateToday());
 
   return (
     <Modal visible={!!modal} transparent animationType="fade" onRequestClose={onClose}>
@@ -98,7 +169,7 @@ export function ItemModal({
                   onChangeText={(v) => onDraftChange((d) => ({...d, title: v}))}
                   className="font-sans my-1.5 rounded-xl border border-[#E5E2DC] bg-white p-3 leading-5 text-[#1C1D1B]"
                 />
-                {['today', 'goal', 'biggoal'].includes(modal || '') && (
+                {['today', 'calendar', 'goal', 'biggoal'].includes(modal || '') && (
                   <TextInput
                     placeholder="Description / Notes"
                     placeholderTextColor="#6B6D67"
@@ -118,26 +189,96 @@ export function ItemModal({
                     className="font-sans tabular-nums my-1.5 rounded-xl border border-[#E5E2DC] bg-white p-3 text-[#1C1D1B]"
                   />
                 )}
-                {['today', 'calendar'].includes(modal || '') && (
-                  <TextInput
-                    placeholder="Start / event time (HH:MM)"
-                    placeholderTextColor="#6B6D67"
-                    value={draft.start}
-                    onChangeText={(v) => onDraftChange((d) => ({...d, start: v}))}
-                    style={{fontVariant: ['tabular-nums']}}
-                    className="font-sans tabular-nums my-1.5 rounded-xl border border-[#E5E2DC] bg-white p-3 text-[#1C1D1B]"
-                  />
+                {isScheduleKind && (
+                  <>
+                    <Text className="font-sans-extrabold mb-1.5 mt-2 text-[10px] text-[#6B6D67]">TIME SLOT</Text>
+                    <View className="mb-2 flex-row gap-2">
+                      <TouchableOpacity
+                        className={`rounded-full px-4 py-2 ${!isUnscheduled ? 'bg-[#242824]' : 'bg-[#EFECE6]'}`}
+                        onPress={() =>
+                          onDraftChange((d) => ({
+                            ...d,
+                            start: d.start.trim() || '09:00',
+                            end: d.end.trim() || '10:00',
+                          }))
+                        }>
+                        <Text className={`font-sans-bold text-xs ${!isUnscheduled ? 'text-white' : 'text-[#6B6D67]'}`}>
+                          Scheduled Time
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        className={`rounded-full px-4 py-2 ${isUnscheduled ? 'bg-[#242824]' : 'bg-[#EFECE6]'}`}
+                        onPress={() => onDraftChange((d) => ({...d, start: '', end: ''}))}>
+                        <Text className={`font-sans-bold text-xs ${isUnscheduled ? 'text-white' : 'text-[#6B6D67]'}`}>
+                          Unscheduled
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    {isUnscheduled ? (
+                      <View className="my-1.5 rounded-xl border border-dashed border-[#D3CFC7] bg-white px-3 py-2.5">
+                        <Text className="font-sans text-xs text-[#6B6D67]">
+                          No specific time set. This item will appear under Unscheduled Tasks.
+                        </Text>
+                      </View>
+                    ) : (
+                      <View className="flex-row gap-2">
+                        <TextInput
+                          placeholder="Start (HH:MM)"
+                          placeholderTextColor="#6B6D67"
+                          value={draft.start}
+                          onChangeText={(v) => onDraftChange((d) => ({...d, start: v}))}
+                          style={{fontVariant: ['tabular-nums']}}
+                          className="font-sans tabular-nums my-1.5 flex-1 rounded-xl border border-[#E5E2DC] bg-white p-3 text-[#1C1D1B]"
+                        />
+                        <TextInput
+                          placeholder={modal === 'calendar' ? 'End (HH:MM, optional)' : 'End (HH:MM)'}
+                          placeholderTextColor="#6B6D67"
+                          value={draft.end}
+                          onChangeText={(v) => onDraftChange((d) => ({...d, end: v}))}
+                          style={{fontVariant: ['tabular-nums']}}
+                          className="font-sans tabular-nums my-1.5 flex-1 rounded-xl border border-[#E5E2DC] bg-white p-3 text-[#1C1D1B]"
+                        />
+                      </View>
+                    )}
+                    {hasOverlap && (
+                      <View className="my-1.5 flex-row items-center gap-2 rounded-xl border border-[#E4D7BE] bg-[#F5EFE3] px-3 py-2.5">
+                        <AlertTriangle size={16} strokeWidth={2.2} color="#8C6D3F" />
+                        <Text className="font-sans-semibold flex-1 text-xs leading-5 text-[#8C6D3F]">
+                          Overlaps with another important event
+                        </Text>
+                      </View>
+                    )}
+                    <Text className="font-sans-extrabold mb-1.5 mt-2 text-[10px] text-[#6B6D67]">
+                      IMPORTANCE COLOR (ROUTINE VS IMPORTANT EVENT)
+                    </Text>
+                    <View className="mb-2.5 flex-row flex-wrap gap-2">
+                      {COLOR_OPTIONS.map((opt) => {
+                        const active = draft.color === opt.value;
+                        return (
+                          <TouchableOpacity
+                            key={opt.value}
+                            className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
+                              active ? 'bg-[#242824]' : 'bg-[#EFECE6]'
+                            }`}
+                            onPress={() =>
+                              onDraftChange((d) => ({
+                                ...d,
+                                color: opt.value,
+                                tag: opt.value === 'none' ? d.tag : opt.value,
+                              }))
+                            }>
+                            <View className={`h-2.5 w-2.5 rounded-full ${opt.dot}`} />
+                            <Text className={`font-sans-bold text-xs ${active ? 'text-white' : 'text-[#6B6D67]'}`}>
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </>
                 )}
                 {modal === 'today' && (
                   <>
-                    <TextInput
-                      placeholder="End time (HH:MM)"
-                      placeholderTextColor="#6B6D67"
-                      value={draft.end}
-                      onChangeText={(v) => onDraftChange((d) => ({...d, end: v}))}
-                      style={{fontVariant: ['tabular-nums']}}
-                      className="font-sans tabular-nums my-1.5 rounded-xl border border-[#E5E2DC] bg-white p-3 text-[#1C1D1B]"
-                    />
                     <Text className="font-sans-extrabold mb-1.5 mt-2 text-[10px] text-[#6B6D67]">CATEGORY</Text>
                     <View className="mb-2.5 flex-row flex-wrap gap-2">
                       {(['work', 'study', 'personal', 'health'] as const).map((v) => (
@@ -146,21 +287,6 @@ export function ItemModal({
                           className={`rounded-full px-4 py-2 ${draft.category === v ? 'bg-[#242824]' : 'bg-[#EFECE6]'}`}
                           onPress={() => onDraftChange((d) => ({...d, category: v}))}>
                           <Text className={`font-sans-bold ${draft.category === v ? 'text-white' : 'text-[#6B6D67]'}`}>{v}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </>
-                )}
-                {modal === 'calendar' && (
-                  <>
-                    <Text className="font-sans-extrabold mb-1.5 mt-2 text-[10px] text-[#6B6D67]">COLOR TAG</Text>
-                    <View className="mb-2.5 flex-row flex-wrap gap-2">
-                      {(['indigo', 'emerald', 'amber', 'rose'] as const).map((v) => (
-                        <TouchableOpacity
-                          key={v}
-                          className={`rounded-full px-4 py-2 ${draft.tag === v ? 'bg-[#242824]' : 'bg-[#EFECE6]'}`}
-                          onPress={() => onDraftChange((d) => ({...d, tag: v}))}>
-                          <Text className={`font-sans-bold ${draft.tag === v ? 'text-white' : 'text-[#6B6D67]'}`}>{v}</Text>
                         </TouchableOpacity>
                       ))}
                     </View>

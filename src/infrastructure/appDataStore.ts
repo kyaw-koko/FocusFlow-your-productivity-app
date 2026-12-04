@@ -1,4 +1,4 @@
-import type {AppData, TodayEvent} from '../domain/types.ts';
+import type {AppData, EventColor, LongEvent, TodayEvent} from '../domain/types.ts';
 import {initialData} from '../domain/types.ts';
 
 // Maximum accepted JSON backup size (5 MB) to protect SQLite and browser localStorage quotas.
@@ -12,6 +12,61 @@ export interface AppDataDatabase {
   withTransactionAsync(task:()=>Promise<void>):Promise<void>;
 }
 
+const VALID_TIME_RE=/^([01]\d|2[0-3]):[0-5]\d$/;
+
+function isValidDateStr(x:string):boolean {
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(x))return false;
+  const [y,m,d]=x.split('-').map(Number);
+  const n=new Date(y,m-1,d);
+  return n.getFullYear()===y&&n.getMonth()===m-1&&n.getDate()===d;
+}
+
+export function isValidTimeStr(x:string):boolean {
+  return VALID_TIME_RE.test(x);
+}
+
+// Return a default +1 hour end time (capped at 23:59) for schedule items without an explicit end time.
+export function defaultEndTime(start:string):string {
+  if(!isValidTimeStr(start))return '';
+  const [h,m]=start.split(':').map(Number);
+  if(h>=23)return '23:59';
+  return `${String(h+1).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+}
+
+const categoryToTag=(category:string):string=>{
+  if(category==='study')return 'emerald';
+  if(category==='health')return 'amber';
+  if(category==='personal')return 'rose';
+  return 'indigo';
+};
+
+const tagToCategory=(tag:string):string=>{
+  if(tag==='emerald')return 'study';
+  if(tag==='amber')return 'health';
+  if(tag==='rose')return 'personal';
+  return 'work';
+};
+
+export const EVENT_COLORS:readonly EventColor[]=['none','indigo','emerald','amber','rose'];
+const ACCENT_COLORS=new Set<string>(['indigo','emerald','amber','rose']);
+
+export function isValidEventColor(color:unknown):color is EventColor {
+  return typeof color==='string'&&EVENT_COLORS.includes(color as EventColor);
+}
+
+// True when an item has an explicit accent color (Important Event); false for 'none' / empty (Daily Routine).
+export function isImportantEventColor(color:unknown):boolean {
+  return typeof color==='string'&&color!==''&&color!=='none';
+}
+
+// Resolve effective color, treating explicit 'none' as routine and falling back to legacy tag colors only when color is omitted.
+export function resolveEventColor(color?:string|null,fallbackTag?:string):EventColor {
+  if(color==='none'||color==='')return 'none';
+  if(typeof color==='string'&&ACCENT_COLORS.has(color))return color as EventColor;
+  if(typeof fallbackTag==='string'&&ACCENT_COLORS.has(fallbackTag))return fallbackTag as EventColor;
+  return 'none';
+}
+
 // Allow only local app file URIs or safe raster image data URIs for profile avatars.
 export function sanitizeAvatarUri(uri:unknown):string|null {
   if(typeof uri!=='string')return null;
@@ -22,14 +77,319 @@ export function sanitizeAvatarUri(uri:unknown):string|null {
   return null;
 }
 
-// Check whether a candidate schedule window overlaps any existing TodayEvent (excluding editId).
+// Check whether a candidate schedule window overlaps any existing important scheduled event (routines never conflict).
 export function hasScheduleOverlap(
-  events:Pick<TodayEvent,'id'|'start'|'end'>[],
+  events:(Pick<TodayEvent,'id'|'start'|'end'>&{date?:string;syncId?:string;color?:EventColor|string})[],
   start:string,
   end:string,
-  excludeId:string|null=null
+  excludeId:string|null=null,
+  excludeSyncId:string|null=null,
+  targetDate?:string,
+  candidateColor?:EventColor|string
 ):boolean {
-  return events.some(e=>e.id!==excludeId&&start<e.end&&end>e.start);
+  if(candidateColor!==undefined&&!isImportantEventColor(candidateColor))return false;
+  if(!isValidTimeStr(start)||!isValidTimeStr(end)||start>=end)return false;
+  return events.some(e=>{
+    if(e.id===excludeId)return false;
+    if(excludeSyncId&&e.syncId&&e.syncId===excludeSyncId)return false;
+    if(targetDate&&e.date&&e.date!==targetDate)return false;
+    if(e.color!==undefined&&!isImportantEventColor(e.color))return false;
+    if(candidateColor!==undefined&&e.color===undefined)return false;
+    if(!isValidTimeStr(e.start)||!isValidTimeStr(e.end)||e.start>=e.end)return false;
+    return start<e.end&&end>e.start;
+  });
+}
+
+// Return IDs of all overlapping color-coded (important) events; colorless routines never produce conflict badges.
+export function getConflictingScheduleIds(
+  events:(Pick<TodayEvent,'id'|'start'|'end'>&{date?:string;syncId?:string;color?:EventColor|string})[]
+):Set<string> {
+  const conflicts=new Set<string>();
+  for(let i=0;i<events.length;i++){
+    const a=events[i];
+    if(!isImportantEventColor(a.color))continue;
+    if(!isValidTimeStr(a.start)||!isValidTimeStr(a.end)||a.start>=a.end)continue;
+    for(let j=i+1;j<events.length;j++){
+      const b=events[j];
+      if(!isImportantEventColor(b.color))continue;
+      if(!isValidTimeStr(b.start)||!isValidTimeStr(b.end)||b.start>=b.end)continue;
+      if(a.date&&b.date&&a.date!==b.date)continue;
+      if(a.syncId&&b.syncId&&a.syncId===b.syncId)continue;
+      if(a.start<b.end&&a.end>b.start){
+        conflicts.add(a.id);
+        conflicts.add(b.id);
+      }
+    }
+  }
+  return conflicts;
+}
+
+function makePartnerId(baseId:string,prefix:string,usedIds:Set<string>):string {
+  let candidate=`${prefix}-${baseId}`;
+  let idx=1;
+  while(usedIds.has(candidate)){
+    candidate=`${prefix}-${baseId}-${idx++}`;
+  }
+  usedIds.add(candidate);
+  return candidate;
+}
+
+// Keep Today events and Schedule (longTermEvents) bidirectionally synchronized for todayDate without duplicates.
+export function syncTodayAndSchedule(data:AppData,todayDate:string):AppData {
+  const usedIds=new Set<string>([
+    ...data.temporary.map(x=>x.id),
+    ...data.todayEvents.map(x=>x.id),
+    ...data.longTermEvents.map(x=>x.id),
+    ...data.smallGoals.map(x=>x.id),
+  ]);
+
+  const activeToday=data.todayEvents
+    .filter(te=>!te.date||te.date===todayDate)
+    .map(te=>({...te,date:todayDate,syncId:te.syncId||te.id,color:te.color??'none'}));
+
+  const longEvents=data.longTermEvents.map(le=>({
+    ...le,
+    syncId:le.syncId||(le.date===todayDate?le.id:le.syncId),
+  }));
+
+  for(const te of activeToday){
+    const match=longEvents.find(le=>le.id===te.id||(le.syncId&&le.syncId===te.syncId));
+    if(!match){
+      const color=te.color??'none';
+      longEvents.push({
+        id:makePartnerId(te.id,'lte',usedIds),
+        title:te.title,
+        date:todayDate,
+        time:te.start,
+        endTime:te.end,
+        tag:isImportantEventColor(color)?color:categoryToTag(te.category),
+        notes:te.notes,
+        completed:te.completed,
+        syncId:te.syncId,
+        color,
+      });
+    }
+  }
+
+  for(const le of longEvents){
+    if(le.date!==todayDate)continue;
+    const syncId=le.syncId||le.id;
+    le.syncId=syncId;
+    const match=activeToday.find(te=>te.id===le.id||(te.syncId&&te.syncId===syncId));
+    if(!match){
+      const start=le.time||'';
+      const end=start?(le.endTime&&le.endTime>start?le.endTime:defaultEndTime(start)):'';
+      const color=resolveEventColor(le.color,le.tag);
+      activeToday.push({
+        id:makePartnerId(le.id,'te',usedIds),
+        title:le.title,
+        start,
+        end,
+        category:tagToCategory(isImportantEventColor(color)?color:le.tag),
+        notes:le.notes??'',
+        completed:Boolean(le.completed),
+        date:todayDate,
+        syncId,
+        color,
+      });
+    }
+  }
+
+  return {...data,todayEvents:activeToday,longTermEvents:longEvents};
+}
+
+// Create or update a Today item and mirror it to Schedule under input.date.
+export function upsertTodayItem(
+  data:AppData,
+  input:{id?:string|null;title:string;start:string;end:string;category:string;notes:string;date:string;color?:EventColor},
+  todayDate:string,
+  generateId:()=>string
+):AppData {
+  const existingToday=input.id?data.todayEvents.find(x=>x.id===input.id):undefined;
+  const syncId=existingToday?.syncId||existingToday?.id||`sync-${generateId()}`;
+  const targetDate=input.date||todayDate;
+  const todayId=existingToday?.id||generateId();
+  const completed=existingToday?.completed??false;
+  const color:EventColor=input.color??existingToday?.color??'none';
+
+  let nextTodayEvents:TodayEvent[];
+  if(targetDate===todayDate){
+    const nextItem:TodayEvent={
+      id:todayId,
+      title:input.title,
+      start:input.start,
+      end:input.end,
+      category:input.category,
+      notes:input.notes,
+      completed,
+      date:todayDate,
+      syncId,
+      color,
+    };
+    nextTodayEvents=existingToday
+      ?data.todayEvents.map(x=>(x.id===existingToday.id?nextItem:x))
+      :[...data.todayEvents,nextItem];
+  }else{
+    nextTodayEvents=existingToday
+      ?data.todayEvents.filter(x=>x.id!==existingToday.id)
+      :data.todayEvents;
+  }
+
+  const existingLong=data.longTermEvents.find(x=>x.id===todayId||(x.syncId&&x.syncId===syncId));
+  const nextTag=isImportantEventColor(color)?color:(existingLong?.tag||categoryToTag(input.category));
+  let nextLongEvents:LongEvent[];
+  if(existingLong){
+    nextLongEvents=data.longTermEvents.map(x=>
+      x.id===existingLong.id
+        ?{
+            ...x,
+            title:input.title,
+            date:targetDate,
+            time:input.start,
+            endTime:input.end,
+            tag:nextTag,
+            notes:input.notes,
+            completed,
+            syncId,
+            color,
+          }
+        :x
+    );
+  }else{
+    const usedIds=new Set([
+      ...data.temporary.map(x=>x.id),
+      ...nextTodayEvents.map(x=>x.id),
+      ...data.longTermEvents.map(x=>x.id),
+      ...data.smallGoals.map(x=>x.id),
+    ]);
+    let longId=generateId();
+    while(usedIds.has(longId))longId=generateId();
+    nextLongEvents=[
+      ...data.longTermEvents,
+      {
+        id:longId,
+        title:input.title,
+        date:targetDate,
+        time:input.start,
+        endTime:input.end,
+        tag:nextTag,
+        notes:input.notes,
+        completed,
+        syncId,
+        color,
+      },
+    ];
+  }
+
+  return {...data,todayEvents:nextTodayEvents,longTermEvents:nextLongEvents};
+}
+
+// Create or update a Schedule (LongEvent) item and mirror it to Today when date matches todayDate.
+export function upsertScheduleItem(
+  data:AppData,
+  input:{id?:string|null;title:string;date:string;time:string;endTime:string;tag:string;notes:string;color?:EventColor},
+  todayDate:string,
+  generateId:()=>string
+):AppData {
+  const existingLong=input.id?data.longTermEvents.find(x=>x.id===input.id):undefined;
+  const syncId=existingLong?.syncId||existingLong?.id||`sync-${generateId()}`;
+  const longId=existingLong?.id||generateId();
+  const completed=existingLong?.completed??false;
+  const normalizedEnd=input.time?(input.endTime&&input.endTime>input.time?input.endTime:defaultEndTime(input.time)):'';
+  const color:EventColor=input.color??(existingLong?resolveEventColor(existingLong.color,existingLong.tag):'none');
+  const resolvedTag=isImportantEventColor(color)?color:input.tag;
+
+  const nextLongItem:LongEvent={
+    id:longId,
+    title:input.title,
+    date:input.date,
+    time:input.time,
+    endTime:normalizedEnd,
+    tag:resolvedTag,
+    notes:input.notes,
+    completed,
+    syncId,
+    color,
+  };
+  const nextLongEvents=existingLong
+    ?data.longTermEvents.map(x=>(x.id===existingLong.id?nextLongItem:x))
+    :[...data.longTermEvents,nextLongItem];
+
+  const existingToday=data.todayEvents.find(x=>x.id===longId||(x.syncId&&x.syncId===syncId));
+  let nextTodayEvents=data.todayEvents;
+  if(input.date===todayDate){
+    if(existingToday){
+      nextTodayEvents=data.todayEvents.map(x=>
+        x.id===existingToday.id
+          ?{
+              ...x,
+              title:input.title,
+              start:input.time,
+              end:normalizedEnd,
+              notes:input.notes,
+              date:todayDate,
+              syncId,
+              color,
+            }
+          :x
+      );
+    }else{
+      const usedIds=new Set([
+        ...data.temporary.map(x=>x.id),
+        ...data.todayEvents.map(x=>x.id),
+        ...nextLongEvents.map(x=>x.id),
+        ...data.smallGoals.map(x=>x.id),
+      ]);
+      let todayId=generateId();
+      while(usedIds.has(todayId))todayId=generateId();
+      nextTodayEvents=[
+        ...data.todayEvents,
+        {
+          id:todayId,
+          title:input.title,
+          start:input.time,
+          end:normalizedEnd,
+          category:tagToCategory(isImportantEventColor(color)?color:resolvedTag),
+          notes:input.notes,
+          completed,
+          date:todayDate,
+          syncId,
+          color,
+        },
+      ];
+    }
+  }else if(existingToday){
+    nextTodayEvents=data.todayEvents.filter(x=>x.id!==existingToday.id);
+  }
+
+  return {...data,todayEvents:nextTodayEvents,longTermEvents:nextLongEvents};
+}
+
+// Toggle completion state on a Today or Schedule item and its synced counterpart.
+export function toggleScheduleOrTodayItem(data:AppData,id:string):AppData {
+  const tItem=data.todayEvents.find(x=>x.id===id);
+  const lItem=data.longTermEvents.find(x=>x.id===id);
+  if(!tItem&&!lItem)return data;
+  const syncId=tItem?.syncId||lItem?.syncId||id;
+  const nextCompleted=tItem?!tItem.completed:!lItem?.completed;
+  return {
+    ...data,
+    todayEvents:data.todayEvents.map(x=>(x.id===id||(x.syncId&&x.syncId===syncId)?{...x,completed:nextCompleted}:x)),
+    longTermEvents:data.longTermEvents.map(x=>(x.id===id||(x.syncId&&x.syncId===syncId)?{...x,completed:nextCompleted}:x)),
+  };
+}
+
+// Delete a Today or Schedule item along with its synced counterpart.
+export function deleteScheduleOrTodayItem(data:AppData,id:string):AppData {
+  const tItem=data.todayEvents.find(x=>x.id===id);
+  const lItem=data.longTermEvents.find(x=>x.id===id);
+  const syncId=tItem?.syncId||lItem?.syncId;
+  const matches=(x:{id:string;syncId?:string})=>x.id===id||(syncId&&x.syncId===syncId);
+  return {
+    ...data,
+    todayEvents:data.todayEvents.filter(x=>!matches(x)),
+    longTermEvents:data.longTermEvents.filter(x=>!matches(x)),
+  };
 }
 
 // Parse and size-check raw JSON backup text before normalizing.
@@ -73,14 +433,33 @@ function normalize(value:unknown):AppData {
     smallGoals:clone(v.smallGoals??initialData.smallGoals),
     settings:clone(v.settings&&typeof v.settings==='object'&&!Array.isArray(v.settings)?{...initialData.settings,...v.settings}:initialData.settings)
   };
-  const date=(x:string)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(x))return false;const [y,m,d]=x.split('-').map(Number);const n=new Date(y,m-1,d);return n.getFullYear()===y&&n.getMonth()===m-1&&n.getDate()===d;};
-  const time=(x:string)=>/^([01]\d|2[0-3]):[0-5]\d$/.test(x);
+  const date=isValidDateStr;
+  const time=isValidTimeStr;
 // Validate each temporary task has required fields, valid priority, and valid date.
   if(result.temporary.some(x=>!x||!text(x.id)||!text(x.text)||typeof x.completed!=='boolean'||!['low','normal','urgent'].includes(x.priority)||!text(x.date)||(x.date!==''&&!date(x.date))))throw new Error('Backup contains invalid tasks.');
-// Validate each today event has valid times, end after start, and required fields.
-  if(result.todayEvents.some(x=>!x||!text(x.id)||!text(x.title)||!time(x.start)||!time(x.end)||x.start>=x.end||!text(x.category)||!text(x.notes)||typeof x.completed!=='boolean'))throw new Error('Backup contains invalid schedules.');
-// Validate each calendar event has valid date, time, and tag.
-  if(result.longTermEvents.some(x=>!x||!text(x.id)||!text(x.title)||!date(x.date)||!time(x.time)||!text(x.tag)))throw new Error('Backup contains invalid calendar events.');
+// Validate each today event has valid times (or both empty when unscheduled), optional valid date/syncId/color, and required fields.
+  if(result.todayEvents.some(x=>{
+    if(!x||!text(x.id)||!text(x.title)||!text(x.start)||!text(x.end)||!text(x.category)||!text(x.notes)||typeof x.completed!=='boolean')return true;
+    if(x.date!==undefined&&(!text(x.date)||(x.date!==''&&!date(x.date))))return true;
+    if(x.syncId!==undefined&&!text(x.syncId))return true;
+    if(x.color!==undefined&&!isValidEventColor(x.color))return true;
+    const unscheduled=x.start===''&&x.end==='';
+    return !unscheduled&&(!time(x.start)||!time(x.end)||x.start>=x.end);
+  }))throw new Error('Backup contains invalid schedules.');
+// Validate each calendar event has valid date, optional/valid time, endTime, color, and required fields.
+  if(result.longTermEvents.some(x=>{
+    if(!x||!text(x.id)||!text(x.title)||!text(x.date)||!date(x.date)||!text(x.time)||!text(x.tag))return true;
+    if(x.time!==''&&!time(x.time))return true;
+    if(x.endTime!==undefined){
+      if(!text(x.endTime))return true;
+      if(x.endTime!==''&&(x.time===''||!time(x.endTime)||x.time>=x.endTime))return true;
+    }
+    if(x.notes!==undefined&&!text(x.notes))return true;
+    if(x.completed!==undefined&&typeof x.completed!=='boolean')return true;
+    if(x.syncId!==undefined&&!text(x.syncId))return true;
+    if(x.color!==undefined&&!isValidEventColor(x.color))return true;
+    return false;
+  }))throw new Error('Backup contains invalid calendar events.');
 // Validate each small goal has required fields, valid target date, and status.
   if(result.smallGoals.some(x=>!x||!text(x.id)||!text(x.title)||!text(x.desc)||!text(x.targetDate)||(x.targetDate!==''&&!date(x.targetDate))||!['todo','in-progress','completed'].includes(x.status)))throw new Error('Backup contains invalid small goals.');
 // Validate the big goal has required fields, valid deadline, and linked goal ids.

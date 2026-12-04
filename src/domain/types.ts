@@ -2,10 +2,34 @@
 export type Priority = 'low' | 'normal' | 'urgent';
 // A temporary task (to-do) with id, text, completion flag, priority, date, and optional category.
 export type Task = { id:string; text:string; completed:boolean; priority:Priority; date:string; category?:string };
-// A scheduled today event with title, start/end time, category, notes, and completion flag.
-export type TodayEvent = { id:string; title:string; start:string; end:string; category:string; notes:string; completed:boolean };
-// A calendar or long-term event with id, title, date, time, and color tag.
-export type LongEvent = { id:string; title:string; date:string; time:string; tag:string };
+// Schedule/Today item color classification: 'none' = Daily Routine (colorless), accent color = Important Event.
+export type EventColor = 'none' | 'indigo' | 'emerald' | 'amber' | 'rose';
+// A scheduled today event with title, start/end time (empty when unscheduled), category, notes, and completion flag.
+export type TodayEvent = {
+  id:string;
+  title:string;
+  start:string;
+  end:string;
+  category:string;
+  notes:string;
+  completed:boolean;
+  date?:string;
+  syncId?:string;
+  color?:EventColor;
+};
+// A calendar or long-term schedule event with id, title, date, time (empty when unscheduled), optional end time/notes/completion/color, and tag.
+export type LongEvent = {
+  id:string;
+  title:string;
+  date:string;
+  time:string;
+  tag:string;
+  endTime?:string;
+  notes?:string;
+  completed?:boolean;
+  syncId?:string;
+  color?:EventColor;
+};
 // A subtask belonging to a small goal, with id, text, and done flag.
 export type Subtask = { id:string; text:string; done:boolean };
 // A small goal or milestone linked to the big goal, with status, target date, and subtasks.
