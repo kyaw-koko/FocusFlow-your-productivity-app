@@ -67,6 +67,23 @@ export function resolveEventColor(color?:string|null,fallbackTag?:string):EventC
   return 'none';
 }
 
+// Compute prioritized calendar cell dots for a date: important colored events first (up to maxDots),
+// or a single muted 'none' dot when only colorless routines exist, or [] when empty.
+export function getCalendarDateDotColors(
+  events:Pick<LongEvent,'date'|'color'|'tag'>[],
+  dateStr:string,
+  maxDots=3
+):EventColor[] {
+  if(!dateStr||maxDots<=0)return [];
+  const onDay=events.filter(e=>e.date===dateStr);
+  if(onDay.length===0)return [];
+  const importantColors=onDay
+    .map(e=>resolveEventColor(e.color,e.tag))
+    .filter(c=>isImportantEventColor(c));
+  if(importantColors.length>0)return importantColors.slice(0,maxDots);
+  return ['none'];
+}
+
 // Allow only local app file URIs or safe raster image data URIs for profile avatars.
 export function sanitizeAvatarUri(uri:unknown):string|null {
   if(typeof uri!=='string')return null;

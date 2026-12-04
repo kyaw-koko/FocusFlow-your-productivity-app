@@ -3,7 +3,8 @@
 **An offline-first personal productivity workspace for Android, Web, and iOS — built with Expo, React Native, TypeScript, NativeWind v4, and local SQLite.**
 
 > **Release & Live Links**
-> - **Web Deployment:** https://focusflowapp-five.vercel.app/
+> - **Web Deployment (Primary):** https://focusflowapp-five.vercel.app/
+> - **Web Deployment (Netlify Mirror):** https://thriving-gecko-ba5130.netlify.app/
 > - **Android APK Release:** `[Add Android APK Release URL]` (`com.focusflow.offline`)
 
 ---
@@ -26,13 +27,21 @@ Every record stays on your device with **zero backend servers, zero subscription
 - **Task Management:** One-tap completion toggle with strikethrough styling, tap-to-edit modal (supporting due date and optional category), delete with confirmation, and bulk `Clear completed`.
 
 ### 2. Today Schedule (`src/components/TodayScreen.tsx`)
-- **06:00–23:00 Hourly Timeline:** Google Calendar–inspired daily time-block grid from `6:00 AM` to `11:00 PM` with per-hour quick-add (`+ Add at {hour}` pre-filling `HH:00` to `HH+1:00`, or `23:59` at hour 23).
+- **06:00–23:00 Hourly Timeline & Unscheduled Section:** Daily time-block grid from `6:00 AM` to `11:00 PM` with per-hour quick-add (`+ Add at {hour}` pre-filling `HH:00` to `HH+1:00`, or `23:59` at hour 23), plus an **Unscheduled Tasks** section at the top for untimed daily items and an Early Hours section (`00:00–05:59`) when applicable.
 - **Live Clock & KPI Summary:** Displays `Total`, `Completed`, and live `Local Time` (`HH:MM`) summary cards alongside the current weekday badge.
-- **Category Styling & Validation:** Color-coded blocks for `work`, `study`, `personal`, and `health`, strict `24-hour HH:MM` (`start < end`) validation, and overlap prevention against existing blocks.
+- **Daily Routines vs. Important Events:** Items default to `None (Routine)` (clean white checklist cards with subtle category metadata) or can be assigned an accent color (`Indigo`, `Emerald`, `Amber`, `Rose`) in `ItemModal.tsx` to stand out as color-coded important focus blocks with matching badges.
+- **Non-Blocking Soft Overlap Handling:** Overlapping color-coded important events trigger a non-blocking soft warning (`Overlaps with another important event`) in the modal while still allowing save, and stack vertically in chronological order with subtle `Conflict` badges and warm amber accent borders. Colorless routines never trigger conflict warnings.
 
-### 3. Long Term Calendar (`src/components/CalendarScreen.tsx`)
-- **Monthly Grid & Navigation:** Previous/next month controls, `Today` jump button, today outline, selected-date highlight, and up to 3 tag-colored dot markers per calendar cell.
-- **Tagged Events:** Date-specific event list sorted chronologically by time with distinct color tag badges (`indigo` Milestone, `emerald` Growth, `amber` Review, `rose` Deadline) and full create/edit/delete support.
+### 3. Schedule & Long Term Calendar (`src/components/CalendarScreen.tsx`)
+- **Today <-> Schedule Two-Way Synchronization:**
+  - **Today -> Schedule:** Tasks added on Today automatically appear on the Schedule screen under today's date (placed in the timed list with time range badges or in the **Unscheduled Tasks** section at the top when untimed).
+  - **Schedule -> Today:** Schedule items whose date matches today's date (including events planned in advance) automatically surface on the Today screen with their time badge (e.g., `09:00 - 10:00`).
+  - **Bidirectional Mutations:** Toggling completion, editing title/notes/time/color, or deleting from either Today or Schedule immediately updates the linked item in both views and persists cleanly without duplicate IDs.
+- **Routine Ghost Styling vs. Important Blocks:** Colorless daily routines (`None`) render on Schedule in a subtle transparent dashed ghost style (`Routine` badge) to preserve background context without visual noise, while color-coded important events render as prominent solid tinted cards with thick left accent borders.
+- **Smart Calendar Indicator Dots & Contrast on Selected Dates:**
+  - `getCalendarDateDotColors` prioritizes color-coded important events per date cell (displaying up to 3 colored dots and hiding routine dots whenever at least one important event exists on that date; routine-only dates show a single subtle muted gray dot; empty dates show no dots).
+  - Selected date cells (dark `#242824` background) preserve each important event dot's assigned accent color wrapped in a subtle `1px` translucent white contrast ring (`rgba(255, 255, 255, 0.7)`), and render routine-only dots in translucent light gray (`rgba(255, 255, 255, 0.45)`).
+- **Monthly Grid & Navigation:** Previous/next month controls, `Today` jump button, today outline, completion toggles directly on Schedule cards, chronological stacking with `Conflict` badges on overlapping important events, and full create/edit/delete support.
 
 ### 4. Big Goal, Small Goals & Subtasks (`src/components/GoalsScreen.tsx` & `ItemModal.tsx`)
 - **Big Goal & Journey Roadmap:** High-contrast Big Goal card displaying overall milestone completion percentage, deadline, link management, and a horizontally scrollable **Journey Roadmap** (`completed`, `in-progress`, `todo` nodes). Tapping any roadmap step smoothly scrolls to and highlights the corresponding Small Goal card.
@@ -44,7 +53,7 @@ Every record stays on your device with **zero backend servers, zero subscription
 - **Dual-Driver Local Persistence:**
   - **Native (Android / iOS):** Atomic SQLite persistence (`focusflow.db` with `WAL` mode) via `expo-sqlite`.
   - **Web:** `window.localStorage` (`focusflow.appState.v1`).
-- **Data Safety & Recovery:** First-run-only starter seeding, strict schema validation (`normalizeAppData`) before any backup import commits, non-destructive error recovery screen if stored JSON is malformed, and explicit confirmation prompts before destructive reset or delete actions.
+- **Data Safety & Backward-Compatible Schema Recovery:** First-run-only starter seeding, strict schema validation (`normalizeAppData`) with backward-compatible normalization for optional `color` (routine vs. important event), `syncId`, `endTime`, `notes`, and `completed` fields before any backup import commits, non-destructive error recovery screen if stored JSON is malformed, and explicit confirmation prompts before destructive reset or delete actions.
 - **Portable JSON Backups:** Export full state (including embedded Base64 avatar bytes) via Android share sheet or browser JSON download, and restore compatible app or original HTML backups.
 
 ---
@@ -54,12 +63,12 @@ Every record stays on your device with **zero backend servers, zero subscription
 ### Visual Design
 - **Warm Stone & Charcoal/Sage Palette:** Calm off-white canvas (`#F7F6F2`), soft stone secondary surfaces (`#EFECE6`), elevated `#FFFFFF` cards with subtle `#E5E2DC` borders, deep charcoal ink (`#1C1D1B`), muted warm-gray secondary text (`#6B6D67`), and restrained charcoal (`#242824`) primary actions accented by soft sage (`#4A6B53`), olive (`#596654`), sand (`#8C6D3F`), and terracotta (`#A8443A`).
 - **Typography:** Bundled `@expo-google-fonts/plus-jakarta-sans` weights (`400`–`800`) loaded offline via `expo-font` with Myanmar script fallbacks (`Pyidaungsu`, `Noto Sans Myanmar`, `Padauk`) and `tabular-nums` alignment on numeric badges.
-- **Vector Iconography:** Consistent stroke icons from `lucide-react-native` + `react-native-svg`, plus a custom SVG archery bullseye-with-arrow logo in `Header.tsx`.
+- **Vector Iconography & Brand Assets:** Consistent stroke icons from `lucide-react-native` + `react-native-svg`, a custom SVG archery bullseye-with-arrow logo in `Header.tsx`, and matching 1024×1024 app icon, adaptive icon foreground, and splash assets (`assets/icon.png`, `assets/adaptive-icon.png`, `assets/splash.png`) configured with `expo-splash-screen`.
 
 ### Technical Stack & Key Configs
 - **Framework:** Expo SDK 54 (`expo ~54.0.0`), React `19.1.0`, React Native `0.81.4`, React Native Web `^0.21.4`
 - **Language & Styling:** TypeScript `~5.9.2` (`strict: true`), NativeWind `^4.2.7`, Tailwind CSS `^3.4.19`, `react-native-reanimated ~4.1.1`
-- **Persistence & Device APIs:** `expo-sqlite`, `expo-file-system`, `expo-image-picker`, `expo-document-picker`, `expo-sharing`, `react-native-safe-area-context`
+- **Persistence & Device APIs:** `expo-sqlite`, `expo-splash-screen`, `expo-file-system`, `expo-image-picker`, `expo-document-picker`, `expo-sharing`, `react-native-safe-area-context`
 - **Project Structure:**
   - `App.tsx` — App container, state management, modal/backup/avatar orchestration
   - `src/domain/types.ts` — Domain models & starter seed data (`initialData`)
@@ -113,9 +122,10 @@ See [BUILD_INSTRUCTIONS.md](BUILD_INSTRUCTIONS.md) for token-based (`EXPO_TOKEN`
 ## Project Status & Notes
 
 - **Verified Checks:**
-  - `npm.cmd run typecheck` (`tsc --noEmit`): Passing.
-  - `npm.cmd test` (`tests/appDataStore.test.mjs`): 9/9 SQLite, backup validation, avatar URI sanitization, and overlap tests passing.
-  - `npx.cmd expo export --platform web` and `npx.cmd expo export --platform android`: Both bundle cleanly with NativeWind CSS, bundled fonts, and Lucide vector icons.
+  - `npm.cmd run typecheck` (`tsc --noEmit`): Passing (`0` errors).
+  - `npm.cmd test` (`tests/appDataStore.test.mjs`): **13/13 unit tests passing** — covering SQLite initialization, CRUD/persistence, JSON export/import validation, reset, malformed state recovery, 5 MB backup limit, `sanitizeAvatarUri`, strict `normalizeAppData` validation (including optional event colors and legacy backup compatibility), two-way Today <-> Schedule sync without duplicate IDs, routine vs. color-coded overlap rules (`hasScheduleOverlap` & `getConflictingScheduleIds`), and calendar dot priority (`getCalendarDateDotColors`).
+  - `npx.cmd expo config --type public`: Passing (`com.focusflow.offline`, icon, adaptive icon, and `expo-splash-screen` plugin validated).
+  - `npx.cmd expo export --platform web`: Bundles cleanly (`2628` modules) with NativeWind CSS, bundled fonts, and Lucide vector icons.
 - **Current Limitations:**
   - Physical Android device / emulator verification (`expo-sqlite`, `expo-image-picker`, `expo-document-picker`, `expo-sharing`) has not yet been run because Android SDK / `adb` tools are not present in the build environment.
   - Generating the downloadable `.apk` artifact requires Expo EAS account authentication (`eas login` or `EXPO_TOKEN`).

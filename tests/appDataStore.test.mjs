@@ -6,6 +6,7 @@ import {
   createAppDataStore,
   deleteScheduleOrTodayItem,
   exportAppData,
+  getCalendarDateDotColors,
   getConflictingScheduleIds,
   hasScheduleOverlap,
   normalizeAppData,
@@ -319,4 +320,29 @@ test('normalizeAppData validates optional event colors and preserves legacy back
   const withInvalidLongColor=JSON.parse(JSON.stringify(initialData));
   withInvalidLongColor.longTermEvents[0].color='violet';
   assert.throws(()=>normalizeAppData(withInvalidLongColor),/invalid calendar events/);
+});
+
+test('getCalendarDateDotColors prioritizes color-coded events over colorless routines',()=>{
+  const events=[
+    {date:'2026-12-05',color:'none',tag:'indigo'},
+    {date:'2026-12-05',color:'none',tag:'amber'},
+    {date:'2026-12-06',color:'none',tag:'indigo'},
+    {date:'2026-12-06',color:'rose',tag:'rose'},
+    {date:'2026-12-06',color:'none',tag:'emerald'},
+    {date:'2026-12-06',color:'emerald',tag:'emerald'},
+    {date:'2026-12-07',color:'none',tag:'indigo'},
+    {date:'2026-12-07',color:'indigo',tag:'indigo'},
+    {date:'2026-12-07',color:'emerald',tag:'emerald'},
+    {date:'2026-12-07',color:'amber',tag:'amber'},
+    {date:'2026-12-07',color:'rose',tag:'rose'},
+  ];
+
+  // Empty date -> no dots
+  assert.deepEqual(getCalendarDateDotColors(events,'2026-12-04'),[]);
+  // Routines only -> single subtle muted 'none' dot
+  assert.deepEqual(getCalendarDateDotColors(events,'2026-12-05'),['none']);
+  // Mix of routines and color-coded events -> ONLY colored event dots
+  assert.deepEqual(getCalendarDateDotColors(events,'2026-12-06'),['rose','emerald']);
+  // Mix with >3 color-coded events -> capped at 3 colored important event dots
+  assert.deepEqual(getCalendarDateDotColors(events,'2026-12-07'),['indigo','emerald','amber']);
 });

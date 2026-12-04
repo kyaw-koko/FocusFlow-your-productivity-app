@@ -4,6 +4,7 @@ import {AlertTriangle, Check, ChevronLeft, ChevronRight, Plus, Trash2} from 'luc
 import type {AppData, EventColor, LongEvent} from '../domain/types';
 import {
   defaultEndTime,
+  getCalendarDateDotColors,
   getConflictingScheduleIds,
   isImportantEventColor,
   resolveEventColor,
@@ -31,6 +32,7 @@ const importantEventStyles = (color: EventColor) => {
       pill: 'bg-[#D6EADF] border-[#B9D5C6]',
       pillText: 'text-[#3D6B52]',
       dot: 'bg-[#3D6B52]',
+      dotHex: '#3D6B52',
       label: 'Growth',
     };
   }
@@ -40,6 +42,7 @@ const importantEventStyles = (color: EventColor) => {
       pill: 'bg-[#F5E4C6] border-[#E8CFA3]',
       pillText: 'text-[#9A6B2F]',
       dot: 'bg-[#9A6B2F]',
+      dotHex: '#9A6B2F',
       label: 'Review',
     };
   }
@@ -49,6 +52,7 @@ const importantEventStyles = (color: EventColor) => {
       pill: 'bg-[#F5DBD9] border-[#E8BFBC]',
       pillText: 'text-[#A8443A]',
       dot: 'bg-[#A8443A]',
+      dotHex: '#A8443A',
       label: 'Deadline',
     };
   }
@@ -57,6 +61,7 @@ const importantEventStyles = (color: EventColor) => {
     pill: 'bg-[#DFE6F4] border-[#B8C4DF]',
     pillText: 'text-[#3B4C73]',
     dot: 'bg-[#3B4C73]',
+    dotHex: '#3B4C73',
     label: 'Important',
   };
 };
@@ -218,7 +223,7 @@ export function CalendarScreen({
             const date = day
               ? `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
               : '';
-            const eventsOnDay = date ? data.longTermEvents.filter((x) => x.date === date) : [];
+            const dotColors = date ? getCalendarDateDotColors(data.longTermEvents, date, 3) : [];
             const isSelected = date === selectedDate;
             const isToday = date === todayStr;
             return (
@@ -236,17 +241,27 @@ export function CalendarScreen({
                   }`}>
                   {day || ''}
                 </Text>
-                {eventsOnDay.length > 0 && (
-                  <View className="mt-1 flex-row gap-0.5">
-                    {eventsOnDay.slice(0, 3).map((ev) => {
-                      const c = resolveEventColor(ev.color, ev.tag);
-                      const dotClass = isImportantEventColor(c)
-                        ? importantEventStyles(c).dot
-                        : 'bg-[#C5C1B9]';
+                {dotColors.length > 0 && (
+                  <View className="mt-1 flex-row items-center gap-0.5">
+                    {dotColors.map((color, dotIdx) => {
+                      const isImportant = isImportantEventColor(color);
+                      const backgroundColor = isImportant
+                        ? importantEventStyles(color).dotHex
+                        : isSelected
+                          ? 'rgba(255, 255, 255, 0.45)'
+                          : '#8E9089';
                       return (
                         <View
-                          key={ev.id}
-                          className={`h-1.5 w-1.5 rounded-full ${isSelected ? 'bg-white' : dotClass}`}
+                          key={`${date}-dot-${dotIdx}`}
+                          style={{
+                            width: isSelected && isImportant ? 8 : 6,
+                            height: isSelected && isImportant ? 8 : 6,
+                            borderRadius: 9999,
+                            backgroundColor,
+                            ...(isSelected && isImportant
+                              ? {borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.7)'}
+                              : {}),
+                          }}
                         />
                       );
                     })}
