@@ -2,8 +2,8 @@
 
 **An offline-first personal productivity workspace for Android, Web, and iOS — built with Expo, React Native, TypeScript, NativeWind v4, and local SQLite.**
 
-> **Release Links (Placeholders)**
-> - **Web Deployment:** `[Add Web Deployment URL]`
+> **Release & Live Links**
+> - **Web Deployment (live purple-themed Web deployment):** https://thriving-gecko-ba5130.netlify.app/
 > - **Android APK Release:** `[Add Android APK Release URL]` (`com.focusflow.offline`)
 
 ---
@@ -114,7 +114,7 @@ See [BUILD_INSTRUCTIONS.md](BUILD_INSTRUCTIONS.md) for token-based (`EXPO_TOKEN`
 
 - **Verified Checks:**
   - `npm.cmd run typecheck` (`tsc --noEmit`): Passing.
-  - `npm.cmd test` (`tests/appDataStore.test.mjs`): 5/5 SQLite initialization, CRUD persistence, JSON backup round-trip/validation, reset, and corrupted-payload preservation tests passing.
+  - `npm.cmd test` (`tests/appDataStore.test.mjs`): 9/9 SQLite, backup validation, avatar URI sanitization, and overlap tests passing.
   - `npx.cmd expo export --platform web` and `npx.cmd expo export --platform android`: Both bundle cleanly with NativeWind CSS, bundled fonts, and Lucide vector icons.
 - **Current Limitations:**
   - Physical Android device / emulator verification (`expo-sqlite`, `expo-image-picker`, `expo-document-picker`, `expo-sharing`) has not yet been run because Android SDK / `adb` tools are not present in the build environment.
