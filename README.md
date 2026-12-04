@@ -3,7 +3,7 @@
 **An offline-first personal productivity workspace for Android, Web, and iOS — built with Expo, React Native, TypeScript, NativeWind v4, and local SQLite.**
 
 > **Release & Live Links**
-> - **Web Deployment (live purple-themed Web deployment):** https://thriving-gecko-ba5130.netlify.app/
+> - **Web Deployment:** https://focusflowapp-five.vercel.app/
 > - **Android APK Release:** `[Add Android APK Release URL]` (`com.focusflow.offline`)
 
 ---
