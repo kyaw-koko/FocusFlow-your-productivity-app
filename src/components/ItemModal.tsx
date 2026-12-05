@@ -25,12 +25,11 @@ type Props = {
   onToggleLink: (id: string) => void;
 };
 
-const COLOR_OPTIONS: {value: EventColor; label: string; dot: string}[] = [
-  {value: 'none', label: 'None (Routine)', dot: 'bg-[#D3CFC7]'},
-  {value: 'indigo', label: 'Indigo', dot: 'bg-[#3B4C73]'},
-  {value: 'emerald', label: 'Emerald', dot: 'bg-[#3D6B52]'},
-  {value: 'amber', label: 'Amber', dot: 'bg-[#9A6B2F]'},
-  {value: 'rose', label: 'Rose', dot: 'bg-[#A8443A]'},
+const COLOR_OPTIONS: {value: EventColor; label: string; dotHex: string}[] = [
+  {value: 'none', label: 'None (Routine)', dotHex: '#C5C1B9'},
+  {value: 'red', label: 'Red', dotHex: '#DC2626'},
+  {value: 'blue', label: 'Blue', dotHex: '#2563EB'},
+  {value: 'green', label: 'Green', dotHex: '#16A34A'},
 ];
 
 function checkDraftOverlap(
@@ -267,7 +266,10 @@ export function ItemModal({
                                 tag: opt.value === 'none' ? d.tag : opt.value,
                               }))
                             }>
-                            <View className={`h-2.5 w-2.5 rounded-full ${opt.dot}`} />
+                            <View
+                              className="h-2.5 w-2.5 rounded-full"
+                              style={{backgroundColor: opt.dotHex}}
+                            />
                             <Text className={`font-sans-bold text-xs ${active ? 'text-white' : 'text-[#6B6D67]'}`}>
                               {opt.label}
                             </Text>

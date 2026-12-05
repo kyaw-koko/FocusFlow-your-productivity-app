@@ -34,21 +34,31 @@ export function defaultEndTime(start:string):string {
 }
 
 const categoryToTag=(category:string):string=>{
-  if(category==='study')return 'emerald';
-  if(category==='health')return 'amber';
-  if(category==='personal')return 'rose';
-  return 'indigo';
+  if(category==='study')return 'green';
+  if(category==='health'||category==='personal')return 'red';
+  return 'blue';
 };
 
 const tagToCategory=(tag:string):string=>{
-  if(tag==='emerald')return 'study';
-  if(tag==='amber')return 'health';
-  if(tag==='rose')return 'personal';
+  if(tag==='green'||tag==='emerald')return 'study';
+  if(tag==='red'||tag==='rose'||tag==='amber')return 'personal';
   return 'work';
 };
 
-export const EVENT_COLORS:readonly EventColor[]=['none','indigo','emerald','amber','rose'];
-const ACCENT_COLORS=new Set<string>(['indigo','emerald','amber','rose']);
+export const EVENT_COLORS:readonly EventColor[]=['none','red','blue','green'];
+const IMPORTANT_COLOR_ORDER:readonly EventColor[]=['red','blue','green'];
+const ACCENT_COLORS=new Set<string>(['red','blue','green']);
+
+// Map current and legacy saved color values (indigo, emerald, amber, rose, etc.) to 'red' | 'blue' | 'green' | 'none'.
+export function normalizeLegacyEventColor(color:unknown):EventColor|null {
+  if(typeof color!=='string')return null;
+  const key=color.trim().toLowerCase();
+  if(key===''||key==='none'||key==='routine'||key==='default')return 'none';
+  if(key==='red'||key==='rose'||key==='amber'||key==='crimson'||key==='orange')return 'red';
+  if(key==='blue'||key==='indigo'||key==='sky')return 'blue';
+  if(key==='green'||key==='emerald')return 'green';
+  return null;
+}
 
 export function isValidEventColor(color:unknown):color is EventColor {
   return typeof color==='string'&&EVENT_COLORS.includes(color as EventColor);
@@ -56,18 +66,24 @@ export function isValidEventColor(color:unknown):color is EventColor {
 
 // True when an item has an explicit accent color (Important Event); false for 'none' / empty (Daily Routine).
 export function isImportantEventColor(color:unknown):boolean {
-  return typeof color==='string'&&color!==''&&color!=='none';
+  return typeof color==='string'&&ACCENT_COLORS.has(color);
 }
 
-// Resolve effective color, treating explicit 'none' as routine and falling back to legacy tag colors only when color is omitted.
+// Resolve effective color, treating explicit 'none' as routine and mapping legacy colors/tags cleanly.
 export function resolveEventColor(color?:string|null,fallbackTag?:string):EventColor {
   if(color==='none'||color==='')return 'none';
-  if(typeof color==='string'&&ACCENT_COLORS.has(color))return color as EventColor;
-  if(typeof fallbackTag==='string'&&ACCENT_COLORS.has(fallbackTag))return fallbackTag as EventColor;
+  if(typeof color==='string'){
+    const mapped=normalizeLegacyEventColor(color);
+    if(mapped)return mapped;
+  }
+  if(typeof fallbackTag==='string'){
+    const mappedTag=normalizeLegacyEventColor(fallbackTag);
+    if(mappedTag)return mappedTag;
+  }
   return 'none';
 }
 
-// Compute prioritized calendar cell dots for a date: important colored events first (up to maxDots),
+// Compute deduplicated calendar cell dots for a date in strict Red, Blue, Green order (up to maxDots),
 // or a single muted 'none' dot when only colorless routines exist, or [] when empty.
 export function getCalendarDateDotColors(
   events:Pick<LongEvent,'date'|'color'|'tag'>[],
@@ -77,10 +93,14 @@ export function getCalendarDateDotColors(
   if(!dateStr||maxDots<=0)return [];
   const onDay=events.filter(e=>e.date===dateStr);
   if(onDay.length===0)return [];
-  const importantColors=onDay
-    .map(e=>resolveEventColor(e.color,e.tag))
-    .filter(c=>isImportantEventColor(c));
-  if(importantColors.length>0)return importantColors.slice(0,maxDots);
+  const presentColors=new Set(
+    onDay
+      .map(e=>resolveEventColor(e.color,e.tag))
+      .filter(c=>isImportantEventColor(c))
+  );
+  if(presentColors.size>0){
+    return IMPORTANT_COLOR_ORDER.filter(c=>presentColors.has(c)).slice(0,maxDots);
+  }
   return ['none'];
 }
 
@@ -454,16 +474,20 @@ function normalize(value:unknown):AppData {
   const time=isValidTimeStr;
 // Validate each temporary task has required fields, valid priority, and valid date.
   if(result.temporary.some(x=>!x||!text(x.id)||!text(x.text)||typeof x.completed!=='boolean'||!['low','normal','urgent'].includes(x.priority)||!text(x.date)||(x.date!==''&&!date(x.date))))throw new Error('Backup contains invalid tasks.');
-// Validate each today event has valid times (or both empty when unscheduled), optional valid date/syncId/color, and required fields.
+// Validate each today event and map any legacy color values cleanly to 'red' | 'blue' | 'green' | 'none'.
   if(result.todayEvents.some(x=>{
     if(!x||!text(x.id)||!text(x.title)||!text(x.start)||!text(x.end)||!text(x.category)||!text(x.notes)||typeof x.completed!=='boolean')return true;
     if(x.date!==undefined&&(!text(x.date)||(x.date!==''&&!date(x.date))))return true;
     if(x.syncId!==undefined&&!text(x.syncId))return true;
-    if(x.color!==undefined&&!isValidEventColor(x.color))return true;
+    if(x.color!==undefined){
+      const mapped=normalizeLegacyEventColor(x.color);
+      if(!mapped)return true;
+      x.color=mapped;
+    }
     const unscheduled=x.start===''&&x.end==='';
     return !unscheduled&&(!time(x.start)||!time(x.end)||x.start>=x.end);
   }))throw new Error('Backup contains invalid schedules.');
-// Validate each calendar event has valid date, optional/valid time, endTime, color, and required fields.
+// Validate each calendar event and map any legacy color values cleanly to 'red' | 'blue' | 'green' | 'none'.
   if(result.longTermEvents.some(x=>{
     if(!x||!text(x.id)||!text(x.title)||!text(x.date)||!date(x.date)||!text(x.time)||!text(x.tag))return true;
     if(x.time!==''&&!time(x.time))return true;
@@ -474,7 +498,11 @@ function normalize(value:unknown):AppData {
     if(x.notes!==undefined&&!text(x.notes))return true;
     if(x.completed!==undefined&&typeof x.completed!=='boolean')return true;
     if(x.syncId!==undefined&&!text(x.syncId))return true;
-    if(x.color!==undefined&&!isValidEventColor(x.color))return true;
+    if(x.color!==undefined){
+      const mapped=normalizeLegacyEventColor(x.color);
+      if(!mapped)return true;
+      x.color=mapped;
+    }
     return false;
   }))throw new Error('Backup contains invalid calendar events.');
 // Validate each small goal has required fields, valid target date, and status.

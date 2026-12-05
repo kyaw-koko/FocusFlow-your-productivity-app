@@ -2,8 +2,8 @@
 export type Priority = 'low' | 'normal' | 'urgent';
 // A temporary task (to-do) with id, text, completion flag, priority, date, and optional category.
 export type Task = { id:string; text:string; completed:boolean; priority:Priority; date:string; category?:string };
-// Schedule/Today item color classification: 'none' = Daily Routine (colorless), accent color = Important Event.
-export type EventColor = 'none' | 'indigo' | 'emerald' | 'amber' | 'rose';
+// Schedule/Today item color classification: 'none' = Daily Routine (colorless), 'red' | 'blue' | 'green' = Important Event.
+export type EventColor = 'none' | 'red' | 'blue' | 'green';
 // A scheduled today event with title, start/end time (empty when unscheduled), category, notes, and completion flag.
 export type TodayEvent = {
   id:string;

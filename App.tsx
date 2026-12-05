@@ -85,6 +85,7 @@ function FocusFlowApp() {
   const [subGoal, setSubGoal] = useState<string | null>(null);
   const [month, setMonth] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState(dateToday());
+  const [todaySelectedDate, setTodaySelectedDate] = useState(dateToday());
   const [highlightedGoalId, setHighlightedGoalId] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const goalsContainerY = useRef(0);
@@ -159,64 +160,69 @@ function FocusFlowApp() {
     update((d) => ({...d, settings: {...d.settings, smallGoalsView: next}}));
   };
 
-  // Open the add/edit modal for a kind, optionally prefilled from an existing item id.
-  // When kind === 'today' and start/end are supplied, pre-fills those times on the draft.
-  const open = (kind: Kind, id?: string, start?: string, end?: string) => {
+  // Open the add/edit modal for a kind, optionally prefilled from an existing item id, start/end times, or targetDate.
+  const open = (kind: Kind, id?: string, start?: string, end?: string, targetDate?: string) => {
     setEditId(id || null);
     setDraft(fresh());
+    let nextModalKind: Kind = kind;
+    const todayStr = dateToday();
+
     if (id) {
-      const o =
-        kind === 'task'
-          ? data.temporary.find((x) => x.id === id)
-          : kind === 'today'
-            ? data.todayEvents.find((x) => x.id === id)
-            : kind === 'calendar'
-              ? data.longTermEvents.find((x) => x.id === id)
-              : kind === 'goal'
-                ? data.smallGoals.find((x) => x.id === id)
-                : undefined;
-      if (kind === 'task' && o) {
-        const x = o as Task;
-        setDraft({...fresh(), title: x.text, date: x.date, priority: x.priority, category: x.category || ''});
+      if (kind === 'today' || kind === 'calendar') {
+        const tMatch = data.todayEvents.find((x) => x.id === id);
+        const lMatch = !tMatch ? data.longTermEvents.find((x) => x.id === id) : undefined;
+        if (tMatch) {
+          nextModalKind = 'today';
+          setDraft({
+            ...fresh(),
+            title: tMatch.title,
+            detail: tMatch.notes,
+            date: tMatch.date || todayStr,
+            start: tMatch.start,
+            end: tMatch.end,
+            category: tMatch.category,
+            color: tMatch.color ?? 'none',
+          });
+        } else if (lMatch) {
+          nextModalKind = 'calendar';
+          setDraft({
+            ...fresh(),
+            title: lMatch.title,
+            detail: lMatch.notes || '',
+            date: lMatch.date,
+            start: lMatch.time,
+            end: lMatch.endTime || (lMatch.time ? defaultEndTime(lMatch.time) : ''),
+            tag: lMatch.tag,
+            color: resolveEventColor(lMatch.color, lMatch.tag),
+          });
+        }
+      } else {
+        const o =
+          kind === 'task'
+            ? data.temporary.find((x) => x.id === id)
+            : kind === 'goal'
+              ? data.smallGoals.find((x) => x.id === id)
+              : undefined;
+        if (kind === 'task' && o) {
+          const x = o as Task;
+          setDraft({...fresh(), title: x.text, date: x.date, priority: x.priority, category: x.category || ''});
+        }
+        if (kind === 'goal' && o) {
+          const x = o as SmallGoal;
+          setDraft({...fresh(), title: x.title, detail: x.desc, date: x.targetDate, status: x.status});
+        }
       }
-      if (kind === 'today' && o) {
-        const x = o as TodayEvent;
-        setDraft({
-          ...fresh(),
-          title: x.title,
-          detail: x.notes,
-          date: x.date || dateToday(),
-          start: x.start,
-          end: x.end,
-          category: x.category,
-          color: x.color ?? 'none',
-        });
-      }
-      if (kind === 'calendar' && o) {
-        const x = o as LongEvent;
-        setDraft({
-          ...fresh(),
-          title: x.title,
-          detail: x.notes || '',
-          date: x.date,
-          start: x.time,
-          end: x.endTime || (x.time ? defaultEndTime(x.time) : ''),
-          tag: x.tag,
-          color: resolveEventColor(x.color, x.tag),
-        });
-      }
-      if (kind === 'goal' && o) {
-        const x = o as SmallGoal;
-        setDraft({...fresh(), title: x.title, detail: x.desc, date: x.targetDate, status: x.status});
-      }
-    } else if (kind === 'calendar') {
-      setDraft((x) => ({...x, date: selectedDate, start: '09:00', end: '10:00'}));
-    } else if (kind === 'today' && start) {
-      setDraft((x) => ({...x, date: dateToday(), start, end: end ?? x.end}));
-    } else if (kind === 'today') {
-      setDraft((x) => ({...x, date: dateToday()}));
+    } else if (kind === 'today' || kind === 'calendar') {
+      const resolvedDate = targetDate || (kind === 'calendar' ? selectedDate : todaySelectedDate);
+      nextModalKind = kind === 'today' && resolvedDate === todayStr ? 'today' : 'calendar';
+      setDraft((x) => ({
+        ...x,
+        date: resolvedDate,
+        start: start ?? '09:00',
+        end: end ?? '10:00',
+      }));
     }
-    setModal(kind);
+    setModal(nextModalKind);
   };
 
   // Open the links modal to choose which small goals link to the big goal.
@@ -599,7 +605,9 @@ function FocusFlowApp() {
           <TodayScreen
             data={data}
             clock={clock}
-            onOpenToday={(id, start, end) => open('today', id, start, end)}
+            selectedDate={todaySelectedDate}
+            onSelectDate={setTodaySelectedDate}
+            onOpenToday={(id, start, end, targetDate) => open('today', id, start, end, targetDate)}
             onToggleToday={toggleToday}
             onRemoveToday={(id) => remove('today', id)}
           />
@@ -616,7 +624,7 @@ function FocusFlowApp() {
               setSelectedDate(dateToday());
             }}
             onSelectedDateChange={setSelectedDate}
-            onOpenCalendar={(id) => open('calendar', id)}
+            onOpenCalendar={(id, start, end, targetDate) => open('calendar', id, start, end, targetDate)}
             onToggleCalendar={toggleCalendar}
             onRemoveCalendar={(id) => remove('calendar', id)}
           />

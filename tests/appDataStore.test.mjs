@@ -208,7 +208,7 @@ test('two-way Today <-> Schedule sync persists timed, unscheduled, toggles, edit
   // 3. Schedule -> Today (color-coded event scheduled for a future date, then arrives on that date)
   const s3=upsertScheduleItem(
     s2,
-    {title:'Architecture Review',date:'2026-12-06',time:'14:00',endTime:'15:30',tag:'emerald',notes:'DB schema',color:'emerald'},
+    {title:'Architecture Review',date:'2026-12-06',time:'14:00',endTime:'15:30',tag:'green',notes:'DB schema',color:'green'},
     today,
     nextId,
   );
@@ -219,7 +219,7 @@ test('two-way Today <-> Schedule sync persists timed, unscheduled, toggles, edit
   assert.equal(arrivedToday.start,'14:00');
   assert.equal(arrivedToday.end,'15:30');
   assert.equal(arrivedToday.notes,'DB schema');
-  assert.equal(arrivedToday.color,'emerald');
+  assert.equal(arrivedToday.color,'green');
 
   // 4. Bidirectional toggle & edit (including promoting routine to important color) persists cleanly through SQLite
   const s4=toggleScheduleOrTodayItem(s3,scheduleTimed.id);
@@ -228,7 +228,7 @@ test('two-way Today <-> Schedule sync persists timed, unscheduled, toggles, edit
 
   const s5=upsertScheduleItem(
     s4,
-    {id:scheduleTimed.id,title:'Sprint Planning v2',date:today,time:'09:30',endTime:'10:30',tag:'rose',notes:'Updated notes',color:'rose'},
+    {id:scheduleTimed.id,title:'Sprint Planning v2',date:today,time:'09:30',endTime:'10:30',tag:'red',notes:'Updated notes',color:'red'},
     today,
     nextId,
   );
@@ -237,7 +237,7 @@ test('two-way Today <-> Schedule sync persists timed, unscheduled, toggles, edit
   assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.title,'Sprint Planning v2');
   assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.start,'09:30');
   assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.notes,'Updated notes');
-  assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.color,'rose');
+  assert.equal(s5.todayEvents.find(x=>x.id===todayTimed.id)?.color,'red');
 
   await store.save(s5);
   const loaded=syncTodayAndSchedule(await store.load(),today);
@@ -265,11 +265,11 @@ test('colorless routines do not conflict while overlapping color-coded important
     nextId,
   );
   // First color-coded important event at the exact same time as the routine -> NO conflict
-  assert.equal(hasScheduleOverlap(s1.todayEvents,'10:00','11:00',null,null,today,'indigo'),false);
+  assert.equal(hasScheduleOverlap(s1.todayEvents,'10:00','11:00',null,null,today,'blue'),false);
 
   const s2=upsertTodayItem(
     s1,
-    {title:'Important Exam Prep',start:'10:00',end:'11:00',category:'study',notes:'',date:today,color:'indigo'},
+    {title:'Important Exam Prep',start:'10:00',end:'11:00',category:'study',notes:'',date:today,color:'blue'},
     today,
     nextId,
   );
@@ -277,10 +277,10 @@ test('colorless routines do not conflict while overlapping color-coded important
   assert.equal(hasScheduleOverlap(s2.todayEvents,'10:15','10:45',null,null,today,'none'),false);
 
   // Adding a second color-coded important event overlapping the first -> flags soft warning, still saves cleanly
-  assert.equal(hasScheduleOverlap(s2.todayEvents,'10:30','11:30',null,null,today,'rose'),true);
+  assert.equal(hasScheduleOverlap(s2.todayEvents,'10:30','11:30',null,null,today,'red'),true);
   const s3=upsertTodayItem(
     s2,
-    {title:'Client Demo',start:'10:30',end:'11:30',category:'work',notes:'',date:today,color:'rose'},
+    {title:'Client Demo',start:'10:30',end:'11:30',category:'work',notes:'',date:today,color:'red'},
     today,
     nextId,
   );
@@ -302,16 +302,30 @@ test('colorless routines do not conflict while overlapping color-coded important
   assert.equal(loaded.todayEvents.some(x=>x.title==='Client Demo'),true);
 });
 
-test('normalizeAppData validates optional event colors and preserves legacy backups without color',()=>{
+test('normalizeAppData validates event colors, maps legacy palette values, and preserves backups without color',()=>{
   const legacy=JSON.parse(JSON.stringify(initialData));
   assert.equal(normalizeAppData(legacy).todayEvents[0].color,undefined);
 
   const withValidColor=JSON.parse(JSON.stringify(initialData));
   withValidColor.todayEvents[0].color='none';
-  withValidColor.longTermEvents[0].color='amber';
+  withValidColor.todayEvents[1].color='blue';
+  withValidColor.longTermEvents[0].color='green';
   const normalized=normalizeAppData(withValidColor);
   assert.equal(normalized.todayEvents[0].color,'none');
-  assert.equal(normalized.longTermEvents[0].color,'amber');
+  assert.equal(normalized.todayEvents[1].color,'blue');
+  assert.equal(normalized.longTermEvents[0].color,'green');
+
+  // Legacy accent colors map gracefully to red | blue | green | none
+  const withLegacyColors=JSON.parse(JSON.stringify(initialData));
+  withLegacyColors.todayEvents[0].color='indigo';
+  withLegacyColors.todayEvents[1].color='emerald';
+  withLegacyColors.todayEvents[2].color='rose';
+  withLegacyColors.longTermEvents[0].color='amber';
+  const mappedLegacy=normalizeAppData(withLegacyColors);
+  assert.equal(mappedLegacy.todayEvents[0].color,'blue');
+  assert.equal(mappedLegacy.todayEvents[1].color,'green');
+  assert.equal(mappedLegacy.todayEvents[2].color,'red');
+  assert.equal(mappedLegacy.longTermEvents[0].color,'red');
 
   const withInvalidColor=JSON.parse(JSON.stringify(initialData));
   withInvalidColor.todayEvents[0].color='neon-pink';
@@ -322,27 +336,28 @@ test('normalizeAppData validates optional event colors and preserves legacy back
   assert.throws(()=>normalizeAppData(withInvalidLongColor),/invalid calendar events/);
 });
 
-test('getCalendarDateDotColors prioritizes color-coded events over colorless routines',()=>{
+test('getCalendarDateDotColors deduplicates colored events and orders dots strictly as Red, Blue, Green',()=>{
   const events=[
     {date:'2026-12-05',color:'none',tag:'indigo'},
     {date:'2026-12-05',color:'none',tag:'amber'},
     {date:'2026-12-06',color:'none',tag:'indigo'},
+    {date:'2026-12-06',color:'green',tag:'green'},
+    {date:'2026-12-06',color:'green',tag:'green'},
+    {date:'2026-12-06',color:'red',tag:'red'},
     {date:'2026-12-06',color:'rose',tag:'rose'},
-    {date:'2026-12-06',color:'none',tag:'emerald'},
-    {date:'2026-12-06',color:'emerald',tag:'emerald'},
+    {date:'2026-12-07',color:'blue',tag:'blue'},
+    {date:'2026-12-07',color:'green',tag:'green'},
+    {date:'2026-12-07',color:'red',tag:'red'},
+    {date:'2026-12-07',color:'blue',tag:'blue'},
     {date:'2026-12-07',color:'none',tag:'indigo'},
-    {date:'2026-12-07',color:'indigo',tag:'indigo'},
-    {date:'2026-12-07',color:'emerald',tag:'emerald'},
-    {date:'2026-12-07',color:'amber',tag:'amber'},
-    {date:'2026-12-07',color:'rose',tag:'rose'},
   ];
 
   // Empty date -> no dots
   assert.deepEqual(getCalendarDateDotColors(events,'2026-12-04'),[]);
   // Routines only -> single subtle muted 'none' dot
   assert.deepEqual(getCalendarDateDotColors(events,'2026-12-05'),['none']);
-  // Mix of routines and color-coded events -> ONLY colored event dots
-  assert.deepEqual(getCalendarDateDotColors(events,'2026-12-06'),['rose','emerald']);
-  // Mix with >3 color-coded events -> capped at 3 colored important event dots
-  assert.deepEqual(getCalendarDateDotColors(events,'2026-12-07'),['indigo','emerald','amber']);
+  // Multiple Green & Red events + routines -> deduplicated ['red', 'green'] (Red before Green, routines hidden)
+  assert.deepEqual(getCalendarDateDotColors(events,'2026-12-06'),['red','green']);
+  // All three colors + duplicates + routine -> deduplicated and ordered strictly as ['red', 'blue', 'green']
+  assert.deepEqual(getCalendarDateDotColors(events,'2026-12-07'),['red','blue','green']);
 });
