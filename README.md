@@ -2,11 +2,13 @@
 
 **An offline-first personal productivity workspace for Android, Web, and iOS — built with Expo, React Native, TypeScript, NativeWind v4, and local SQLite.**
 
-> **Release & Live Links**
-> - **Web Deployment (Primary):** https://focusflowapp-five.vercel.app/
-> - **Web Deployment (Netlify Mirror):** https://thriving-gecko-ba5130.netlify.app/
-> - **Android APK Release:** `[Add Android APK Release URL]` (`com.focusflow.offline`)
+## 📱 Download & Live Demo
 
+- **Android App (APK v1.0.0):** [Download FocusFlow APK (GitHub Releases)](https://github.com/kyaw-koko/FocusFlow-your-productivity-app/commits/v1.0.0)
+- **Web App (Vercel):** [https://focusflowapp-five.vercel.app/](https://focusflowapp-five.vercel.app/)
+- **Web Mirror (Netlify):** [https://thriving-gecko-ba5130.netlify.app/](https://thriving-gecko-ba5130.netlify.app/)
+
+> **Installation Note (Android):** Download the `.apk` file from the latest release above, open it on your Android device, and allow **"Install from unknown sources"** if prompted. All data is stored locally offline via SQLite with JSON backup/restore support in the Profile tab.
 ---
 
 ## Why FocusFlow
