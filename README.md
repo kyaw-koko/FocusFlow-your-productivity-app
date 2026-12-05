@@ -26,22 +26,25 @@ Every record stays on your device with **zero backend servers, zero subscription
 - **Search & Live Filter Counts:** Real-time text search across title, category, and priority, paired with `All (N)`, `Active (N)`, and `Completed (N)` filter pills.
 - **Task Management:** One-tap completion toggle with strikethrough styling, tap-to-edit modal (supporting due date and optional category), delete with confirmation, and bulk `Clear completed`.
 
-### 2. Today Schedule (`src/components/TodayScreen.tsx`)
-- **06:00–23:00 Hourly Timeline & Unscheduled Section:** Daily time-block grid from `6:00 AM` to `11:00 PM` with per-hour quick-add (`+ Add at {hour}` pre-filling `HH:00` to `HH+1:00`, or `23:59` at hour 23), plus an **Unscheduled Tasks** section at the top for untimed daily items and an Early Hours section (`00:00–05:59`) when applicable.
-- **Live Clock & KPI Summary:** Displays `Total`, `Completed`, and live `Local Time` (`HH:MM`) summary cards alongside the current weekday badge.
-- **Daily Routines vs. Important Events:** Items default to `None (Routine)` (clean white checklist cards with subtle category metadata) or can be assigned an accent color (`Indigo`, `Emerald`, `Amber`, `Rose`) in `ItemModal.tsx` to stand out as color-coded important focus blocks with matching badges.
-- **Non-Blocking Soft Overlap Handling:** Overlapping color-coded important events trigger a non-blocking soft warning (`Overlaps with another important event`) in the modal while still allowing save, and stack vertically in chronological order with subtle `Conflict` badges and warm amber accent borders. Colorless routines never trigger conflict warnings.
+### 2. Today Schedule (`src/components/TodayScreen.tsx` & `HourlyTimeline.tsx`)
+- **Shared Unified Hourly Timeline (`06:00–23:00`):** Daily time-block grid from `6:00 AM` to `11:00 PM` with per-hour `+ Add at {hour}` quick-add (`HH:00` to `HH+1:00`, or `23:59` at hour 23), **Unscheduled Tasks** section at the top for untimed items, and Early Hours (`00:00–05:59`) when applicable — shared identically with the `Schedule` tab via `HourlyTimeline.tsx`.
+- **Collapsible 7-Day Week Strip & Expandable Month Grid:** Compact horizontal `S M T W T F S` week strip directly below the header with deduplicated colored/muted indicator dots and a dropdown chevron toggle to expand or collapse the full monthly calendar grid.
+- **Smart Context KPI Cards & Focus Mode:**
+  - Displays `Total`, `Completed`, and live `Local Time` (`HH:MM`) summary cards when today's date is selected and `Focus` mode is OFF; automatically hides the summary cards when browsing another date (with a quick `"Today"` reset pill).
+  - Top-right **`Focus`** mode toggle pill hides the calendar strip and KPI cards for a distraction-free, full-height timeline view.
+- **Colorless Daily Routines vs. 3-Color Important Events (`Red`, `Blue`, `Green`):** Items default to `None (Routine)` (clean checklist styling to minimize visual noise) or can be assigned **Red** (`#DC2626`), **Blue** (`#2563EB`), or **Green** (`#16A34A`) in `ItemModal.tsx` to stand out as important focus blocks.
+- **Non-Blocking Soft Overlap Handling:** Overlapping color-coded important events trigger a non-blocking soft conflict warning (`Overlaps with another important event`) while still allowing save, and render vertically stacked in chronological order with subtle `Conflict` badges and warm amber accent borders. Colorless routines never trigger conflict warnings.
 
-### 3. Schedule & Long Term Calendar (`src/components/CalendarScreen.tsx`)
+### 3. Schedule & Long Term Calendar (`src/components/CalendarScreen.tsx` & `HourlyTimeline.tsx`)
+- **Dedicated Tab with Unified Timeline:** Remains a dedicated `Schedule` tab (`Temporary | Today | Schedule | Goal | Profile`) featuring the **Long Term Calendar** monthly grid above the exact same `HourlyTimeline` component used on `Today`.
 - **Today <-> Schedule Two-Way Synchronization:**
-  - **Today -> Schedule:** Tasks added on Today automatically appear on the Schedule screen under today's date (placed in the timed list with time range badges or in the **Unscheduled Tasks** section at the top when untimed).
-  - **Schedule -> Today:** Schedule items whose date matches today's date (including events planned in advance) automatically surface on the Today screen with their time badge (e.g., `09:00 - 10:00`).
-  - **Bidirectional Mutations:** Toggling completion, editing title/notes/time/color, or deleting from either Today or Schedule immediately updates the linked item in both views and persists cleanly without duplicate IDs.
-- **Routine Ghost Styling vs. Important Blocks:** Colorless daily routines (`None`) render on Schedule in a subtle transparent dashed ghost style (`Routine` badge) to preserve background context without visual noise, while color-coded important events render as prominent solid tinted cards with thick left accent borders.
-- **Smart Calendar Indicator Dots & Contrast on Selected Dates:**
-  - `getCalendarDateDotColors` prioritizes color-coded important events per date cell (displaying up to 3 colored dots and hiding routine dots whenever at least one important event exists on that date; routine-only dates show a single subtle muted gray dot; empty dates show no dots).
-  - Selected date cells (dark `#242824` background) preserve each important event dot's assigned accent color wrapped in a subtle `1px` translucent white contrast ring (`rgba(255, 255, 255, 0.7)`), and render routine-only dots in translucent light gray (`rgba(255, 255, 255, 0.45)`).
-- **Monthly Grid & Navigation:** Previous/next month controls, `Today` jump button, today outline, completion toggles directly on Schedule cards, chronological stacking with `Conflict` badges on overlapping important events, and full create/edit/delete support.
+  - **Today -> Schedule:** Items created on Today automatically appear on Schedule under today's date (in the hourly timeline or **Unscheduled Tasks** when untimed).
+  - **Schedule -> Today:** Schedule items matching today's date (including advance-scheduled events) automatically surface on Today with time range badges (e.g., `09:00 - 10:00`).
+  - **Bidirectional Mutations:** Completion toggles, title/notes/time/color edits, and deletions on either Today or Schedule immediately update the linked item across both views and persist cleanly without duplicate IDs.
+- **Routine Ghost Styling vs. Important Blocks:** Colorless daily routines (`None`) keep a subtle muted dashed card treatment while **Red**, **Blue**, and **Green** important events render as accented color-coded blocks.
+- **Deduplicated High-Contrast Calendar Indicator Dots:**
+  - `getCalendarDateDotColors` collects unique accent colors per date cell and renders up to 3 **deduplicated** dots ordered strictly as **Red, Blue, Green** (never repeating identical colors on the same date, and hiding routine dots whenever any important event is present). Dates with only routines show a single muted gray dot; empty dates show none.
+  - Selected date cells (dark `#242824` pill) keep colored dots visible inside a subtle `1px` light contrast ring (`rgba(255, 255, 255, 0.75)`), and render routine-only dots in translucent light gray (`rgba(255, 255, 255, 0.45)`).
 
 ### 4. Big Goal, Small Goals & Subtasks (`src/components/GoalsScreen.tsx` & `ItemModal.tsx`)
 - **Big Goal & Journey Roadmap:** High-contrast Big Goal card displaying overall milestone completion percentage, deadline, link management, and a horizontally scrollable **Journey Roadmap** (`completed`, `in-progress`, `todo` nodes). Tapping any roadmap step smoothly scrolls to and highlights the corresponding Small Goal card.
@@ -53,7 +56,7 @@ Every record stays on your device with **zero backend servers, zero subscription
 - **Dual-Driver Local Persistence:**
   - **Native (Android / iOS):** Atomic SQLite persistence (`focusflow.db` with `WAL` mode) via `expo-sqlite`.
   - **Web:** `window.localStorage` (`focusflow.appState.v1`).
-- **Data Safety & Backward-Compatible Schema Recovery:** First-run-only starter seeding, strict schema validation (`normalizeAppData`) with backward-compatible normalization for optional `color` (routine vs. important event), `syncId`, `endTime`, `notes`, and `completed` fields before any backup import commits, non-destructive error recovery screen if stored JSON is malformed, and explicit confirmation prompts before destructive reset or delete actions.
+- **Data Safety & Backward-Compatible Schema Recovery:** First-run-only starter seeding, strict schema validation (`normalizeAppData`) with backward-compatible normalization mapping legacy color/tag values cleanly into the 3-color/routine model (`red`, `blue`, `green`, `none`) alongside optional `syncId`, `endTime`, `notes`, and `completed` fields before any backup import commits, non-destructive error recovery screen if stored JSON is malformed, and explicit confirmation prompts before destructive reset or delete actions.
 - **Portable JSON Backups:** Export full state (including embedded Base64 avatar bytes) via Android share sheet or browser JSON download, and restore compatible app or original HTML backups.
 
 ---
@@ -73,7 +76,7 @@ Every record stays on your device with **zero backend servers, zero subscription
   - `App.tsx` — App container, state management, modal/backup/avatar orchestration
   - `src/domain/types.ts` — Domain models & starter seed data (`initialData`)
   - `src/infrastructure/` — `appDataStore.ts` (shared validation/SQLite store), `database.ts`, `database.web.ts`
-  - `src/components/` — `Header.tsx`, `BottomNav.tsx`, `TaskScreen.tsx`, `TodayScreen.tsx`, `CalendarScreen.tsx`, `GoalsScreen.tsx`, `ProfileScreen.tsx`, `ItemModal.tsx`, `utils.ts`, `types.ts`
+  - `src/components/` — `Header.tsx`, `BottomNav.tsx`, `HourlyTimeline.tsx`, `TaskScreen.tsx`, `TodayScreen.tsx`, `CalendarScreen.tsx`, `GoalsScreen.tsx`, `ProfileScreen.tsx`, `ItemModal.tsx`, `utils.ts`, `types.ts`
   - `app.json` & `eas.json` — Expo config (`com.focusflow.offline`, `READ_MEDIA_IMAGES` permission, icon/splash) and EAS `preview` (`.apk`) / `production` (`.aab`) build profiles
 
 ---
@@ -123,9 +126,9 @@ See [BUILD_INSTRUCTIONS.md](BUILD_INSTRUCTIONS.md) for token-based (`EXPO_TOKEN`
 
 - **Verified Checks:**
   - `npm.cmd run typecheck` (`tsc --noEmit`): Passing (`0` errors).
-  - `npm.cmd test` (`tests/appDataStore.test.mjs`): **13/13 unit tests passing** — covering SQLite initialization, CRUD/persistence, JSON export/import validation, reset, malformed state recovery, 5 MB backup limit, `sanitizeAvatarUri`, strict `normalizeAppData` validation (including optional event colors and legacy backup compatibility), two-way Today <-> Schedule sync without duplicate IDs, routine vs. color-coded overlap rules (`hasScheduleOverlap` & `getConflictingScheduleIds`), and calendar dot priority (`getCalendarDateDotColors`).
+  - `npm.cmd test` (`tests/appDataStore.test.mjs`): **13/13 unit tests passing** — covering SQLite initialization, CRUD/persistence, JSON export/import validation, reset, malformed state recovery, 5 MB backup limit, `sanitizeAvatarUri`, strict `normalizeAppData` validation (including legacy palette mapping into `red` / `blue` / `green` / `none` and backward compatibility), two-way Today <-> Schedule sync without duplicate IDs, routine vs. color-coded overlap rules (`hasScheduleOverlap` & `getConflictingScheduleIds`), and deduplicated `Red, Blue, Green` calendar dot logic (`getCalendarDateDotColors`).
   - `npx.cmd expo config --type public`: Passing (`com.focusflow.offline`, icon, adaptive icon, and `expo-splash-screen` plugin validated).
-  - `npx.cmd expo export --platform web`: Bundles cleanly (`2628` modules) with NativeWind CSS, bundled fonts, and Lucide vector icons.
+  - `npx.cmd expo export --platform web`: Bundles cleanly (`2629` modules) with NativeWind CSS, bundled fonts, and Lucide vector icons.
 - **Current Limitations:**
   - Physical Android device / emulator verification (`expo-sqlite`, `expo-image-picker`, `expo-document-picker`, `expo-sharing`) has not yet been run because Android SDK / `adb` tools are not present in the build environment.
   - Generating the downloadable `.apk` artifact requires Expo EAS account authentication (`eas login` or `EXPO_TOKEN`).
