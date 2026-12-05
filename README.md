@@ -4,7 +4,7 @@
 
 ## 📱 Download & Live Demo
 
-- **Android App (APK v1.0.0):** [Download FocusFlow APK (GitHub Releases)](https://github.com/kyaw-koko/FocusFlow-your-productivity-app/commits/v1.0.0)
+- **Android App (APK v1.0.0):** [Download FocusFlow APK (GitHub Releases)](https://github.com/kyaw-koko/FocusFlow-your-productivity-app/releases/latest)
 - **Web App (Vercel):** [https://focusflowapp-five.vercel.app/](https://focusflowapp-five.vercel.app/)
 - **Web Mirror (Netlify):** [https://thriving-gecko-ba5130.netlify.app/](https://thriving-gecko-ba5130.netlify.app/)
 
